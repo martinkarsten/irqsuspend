@@ -20,12 +20,6 @@ function DEBUG() {
 	return
 }
 
-# https://stackoverflow.com/a/76512982
-function decolor() {
-	sed -i -E "s/\x1B\[([0-9]{1,2}(;[0-9]{1,2})*)?[m,K,H,f,J]//gm" $1
-	sed -i -E "s/\x1B\([A-Z]{1}(\x1B\[[m,K,H,f,J])?//gm" $1
-}
-
 function show_cases() {
 	case_start=$(grep -Fn "$1 case_start" $2|tail -1|cut -f1 -d:)
 	case_end=$(grep -Fn "$1 esac_end" $2|tail -1|cut -f1 -d:)
@@ -42,17 +36,20 @@ function check_port() {
 }
 
 function perf_start() {
-	ssh -f $SERVER "sleep $3; taskset -c $1 $PERF stat -C $allcpuset -e $2 --no-big-num -- sleep $4 2>&1; \
+	ssh -f $SERVER "sleep $3; \
+	          [ $4 -gt 0 ] && taskset -c $1 $PERF stat -C $allcpuset -e $2 --no-big-num -- sleep $4 2>&1; \
 	          [ $5 -gt 0 ] && taskset -c $1 $PERF mem record -C $allcpuset -F max -o perf.mem.data --ldlat 0 -- sleep $5 2>/dev/null; \
 	          [ $6 -gt 0 ] && taskset -c $1 $PERF record  -g -C $allcpuset -F max -o perf.data -- sleep $6 2>/dev/null" > perf-$file.out
 }
 
 function perf_stop() {
 	[ $1 -gt 0 ] && {
-		ssh -t $SERVER "$PERF mem report --sort=mem --stdio -i perf.mem.data" > perfmem-$file.out && decolor perfmem-$file.out
+		# need ssh -t here, otherwise 'perf mem report' does not support --stdio / --sort options
+		ssh -t $SERVER "timeout 15 $PERF mem report --sort=mem --stdio --stdio-color never -i perf.mem.data" > perfmem-$file.out
 		ssh $SERVER "rm -f perf.mem.data"
 	}
 	[ $2 -gt 0 ] && {
+		# need ssh -t here, otherwise 'perf script' assumes that stdin is a file and won't run
 		ssh -t $SERVER "$PERF script >out.perf && $FGDIR/stackcollapse-perf.pl out.perf >out.folded && $FGDIR/flamegraph.pl out.folded >flamegraph.svg"
 		scp $SERVER:flamegraph.svg flamegraph-$file.svg
 		ssh $SERVER "rm -f perf.data out.perf out.folded flamegraph.svg"

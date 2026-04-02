@@ -13,6 +13,11 @@ declare -rA perf_labels=(["cycles"]="cpq"  ["instructions"]="ipq"
  ["mem_uops_retired.all_loads"]="ldpq"
  ["mem_uops_retired.all_stores"]="stpq")
 
+declare -a memet
+while read line; do
+	memet[${#memet[@]}]="$line"
+done < <(for i in perfmem-*.out; do grep -FA 50 mem-load $i | grep -FB 50 mem-store | grep -F % | grep -Fv Remote; done | cut -c27- | sort | uniq)
+
 RAW=false
 SORT=cat
 OUTPUT=qps
@@ -43,6 +48,7 @@ echo $QPS|grep -q "^0 " && QPS="$(echo $QPS|cut -f2- -d' ') 0"
 
 ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|sort|uniq) || unset pcounters
 [[ $pcounters == *"cycles"* ]] && [[ $pcounters == *"instructions"* ]] && perf_ipc=true || perf_ipc=false
+[[ $pcounters == *"mem_uops_retired.all_loads"* ]] && perf_loads=true || perf_loads=false
 
 function getnumber() {
 	pos=$1
@@ -76,6 +82,9 @@ function print_headers {
 		printf "%8s" ${perf_labels["$c"]}
 		$perf_ipc && [[ $c == "instructions" ]] && printf "%8s" ipc
 	done
+	$perf_loads && for ((i=0;i<${#memet[@]};i+=1)); do
+		printf "%6s" et$i
+	done
 	echo
 }
 
@@ -91,9 +100,20 @@ function print_perf_perq {
 		$perf_ipc && case $c in
 			cycles) cycles=$val;;
 			instructions) [ "$cycles" != "X" ] && echo $cycles $val|awk '{if ($1 > 0) printf "%8.2f", $2 / $1; else printf "%8s", X}' || printf "%8s" X;;
-			*) ;;
 		esac
-	done | ($PERCENT && awk '{printf "%8.0f%8.0f%8.2f%8.2f%8.2f%8.2f%8.2f%8.2f%8.0f%8.2f", $1, $2, $3, 100*$4/$9, 100*$5/$9, 100*$6/$9, 100*$7/$9, 100*$8/$9, $9, 100*($4+$5+$6+$7+$8)/$9}' || cat)
+		$perf_loads && case $c in
+			mem_uops_retired.all_loads) loadcount=$val;;
+		esac
+	done # | ($PERCENT && awk '{printf "%8.0f%8.0f%8.2f%8.2f%8.2f%8.2f%8.2f%8.2f%8.0f%8.2f", $1, $2, $3, 100*$4/$9, 100*$5/$9, 100*$6/$9, 100*$7/$9, 100*$8/$9, $9, 100*($4+$5+$6+$7+$8)/$9}' || cat)
+	$perf_loads && ls perfmem-$q-$t-*.out >/dev/null 2>&1 && {
+		samples=$(for f in perfmem-$q-$t-*.out; do
+			grep -FA 50 mem-load $f | grep -FB 50 mem-store | grep -F %; done | avg.sh 2 | awk '{print $8}')
+		for et in "${memet[@]}"; do
+			cnt=$(for f in perfmem-$q-$t-*.out; do
+				grep -FA 50 mem-load $f | grep -FB 50 mem-store | grep -F "$et"; done | avg.sh 2 | awk '{print $8}')
+			[[ $cnt ]] && [[ $samples ]] && echo $loadcount $cnt $samples | awk '{printf "%6.0f", ($1 * $2) / $3}' || printf "%6s" 0
+		done
+	}
 }
 
 case $OUTPUT in
@@ -165,6 +185,13 @@ case $OUTPUT in
 	*)   echo internal error; exit 1;;
 esac
 
+$perf_loads && {
+	echo Memory Event Types
+	for ((i=0;i<${#memet[@]};i+=1)); do
+		echo et$i: ${memet[i]}
+	done
+}
+
 exit 0
 
 # sample invocations, by load, then TC, -s sorted by result
@@ -206,10 +233,10 @@ for f in mutilate-*; do [ -s $f ] || echo $f; done
 for f in mutilate-*; do [ -s $f ] || rm *-$(echo $f|cut -f2- -d-); done
 
 # test for files with non-zero Misses
-grep -FH Misses mutilate-*.out|fgrep -Fv "= 0"|cut -f1 -d:
+grep -FH Misses mutilate-*.out|grep -Fv "= 0"|cut -f1 -d:
 
 # remove tests with Misses
-for f in $(grep -FH Misses mutilate-*.out|fgrep -Fv "= 0"|cut -f1 -d:); do rm *-$(echo $f|cut -f2- -d-); done
+for f in $(grep -FH Misses mutilate-*.out|grep -Fv "= 0"|cut -f1 -d:); do rm *-$(echo $f|cut -f2- -d-); done
 
 # show CPQ (or IPQ with 'instructions' instead of 'cycles')
 for f in mutilate-*; do
