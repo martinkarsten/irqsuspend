@@ -15,6 +15,8 @@ function usage() {
   echo "-q qps1,qps2,...   load rates"
   echo "-s                 set skip flag (-S) in mutilate"
   echo "-t test1,test2,... test cases"
+  echo "-D t1,t2,t3,...    gro-timeouts (in usec) for defer experiment"
+  echo "-S t1,t2,t3,...    gro-timeouts (in usec) for suspend experiment"
   echo "-T duration        duration of each in seconds"
   exit 0
 }
@@ -38,8 +40,10 @@ opt_events="cycles,instructions,mem_uops_retired.all_loads,mem_uops_retired.all_
 unset arg_qps
 unset arg_skip
 TESTCASES=$(show_cases testcases $0)
+arg_defer=20,200
+arg_suspend=20,200
 arg_time=30
-while getopts "bc:d:hm:n:p:q:st:T:" option; do
+while getopts "bc:d:hm:n:p:q:st:D:S:T:" option; do
 case $option in
 	b) opt_build=true;;
 	c) arg_cores=${OPTARG};;
@@ -51,6 +55,8 @@ case $option in
 	q) arg_qps=$(echo ${OPTARG}|tr , ' ');;
 	s) arg_skip=" -S";;
 	t) TESTCASES=$(echo ${OPTARG}|tr , ' ');;
+	D) arg_defer=${OPTARG};;
+	S) arg_suspend=${OPTARG};;
 	T) arg_time=${OPTARG};;
 	*) usage;;
 esac; done
@@ -80,10 +86,13 @@ $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER
 
 [ $# -gt 0 ] && usage
 
+arg_defer="$(echo $arg_defer|tr , ' ')"
+arg_suspend="$(echo $arg_suspend|tr , ' ')"
+
 # print summary
 echo "server: $SERVER; driver: $DRIVER; clients: $CLIENTS"
-echo "tests: $TESTCASES"
-echo "runs: $RUNS; rates: $QPS"
+echo "tests: $TESTCASES; rates: $QPS; runs: $RUNS"
+echo "defer/gro: $arg_defer; suspend/gro: $arg_suspend"
 echo "cores: $CORES; ht: $opt_ht; conns: $arg_conns; mutcores: $MUTCORES"
 
 [ -z "$CLIENTS" ] && allclients="$DRIVER" || allclients="$DRIVER,$CLIENTS"
@@ -141,25 +150,14 @@ for ((run=0;run<$RUNS;run++)); do
 [ -f runs ] && [ $run -ge $(cat runs) ] && exit 0
 for qps in $QPS; do
 for tc in $TESTCASES; do
-	file=$qps-$tc-$run; echo && echo -n "***** PREPARING $file "
-	[ -f mutilate-$file.out ] && { echo "already done"; continue; }
 	conns=$arg_conns; cpus=$CORES
 	case "$tc" in # testcases case_start
-		base)       CL=d; HTSPLIT=true;  POLLVAR="       0   0        0"; MEMVAR="";;
-		base0c)     CL=x; HTSPLIT=true;  POLLVAR="       0   0        0"; MEMVAR="";;
-		defer20)    CL=d; HTSPLIT=true;  POLLVAR="   20000 100        0"; MEMVAR="";;
-		defer200)   CL=d; HTSPLIT=true;  POLLVAR="  200000 100        0"; MEMVAR="";;
-		napibusy)   CL=d; HTSPLIT=false; POLLVAR="  200000 100        0"; MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
-		fullbusy)   CL=d; HTSPLIT=false; POLLVAR=" 5000000 100        0"; MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
-#		suspend1)   CL=d; HTSPLIT=false; POLLVAR="    1000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-#		suspend2)   CL=d; HTSPLIT=false; POLLVAR="    1000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-#		suspend5)   CL=d; HTSPLIT=false; POLLVAR="    5000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-#		suspend10)  CL=d; HTSPLIT=false; POLLVAR="   10000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-		suspend20)  CL=d; HTSPLIT=false; POLLVAR="   20000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-#		suspend50)  CL=d; HTSPLIT=false; POLLVAR="   50000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-#		suspend100) CL=d; HTSPLIT=false; POLLVAR="  100000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-		suspend200) CL=d; HTSPLIT=false; POLLVAR="  200000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-#		suspend500) CL=d; HTSPLIT=false; POLLVAR="  200000 100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		base)     CL=d; HTSPLIT=true;  GROTO=0;              POLLVAR="  0        0"; MEMVAR="";;
+		base0c)   CL=x; HTSPLIT=true;  GROTO=0;              POLLVAR="  0        0"; MEMVAR="";;
+		deferN)   CL=d; HTSPLIT=true;  GROTO="$arg_defer";   POLLVAR="100        0"; MEMVAR="";;
+		napibusy) CL=d; HTSPLIT=false; GROTO=200;            POLLVAR="100        0"; MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
+		fullbusy) CL=d; HTSPLIT=false; GROTO=5000;           POLLVAR="100        0"; MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
+		suspendN) CL=d; HTSPLIT=false; GROTO="$arg_suspend"; POLLVAR="100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		*) echo UNKNOWN TEST CASE $tc; continue;;
 	esac          # testcases esac_end
 	$opt_ht && {
@@ -190,40 +188,50 @@ for tc in $TESTCASES; do
 	MEMSPEC="-t $cpus -N $cpus -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
 	MUTSPEC="-c $conns -q $qps -d $arg_depth -u 0.03 $arg_skip"
 	eval COALESCING=\$COALESCE$CL
-	ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $POLLVAR show > setup-$file.out
-	printf "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC\n\n" > memcached-$file.out
-	printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time\n\n" >> memcached-$file.out
-	printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC"
-	sleep 1
-	check_port 11211 $SERVER || echo "SERVER FAILED" | tee -a memcached-$file.out
-	[ "$CLIENTS" ] && {
-		printf "AGENTS "
-		pdsh -w $CLIENTS "ulimit -n 32768 && $MUTILATE -A -T $MUTCORES" 2>/dev/null &
+	for gro in $GROTO; do
+		case $tc in
+			deferN)   tcname=defer$gro;;
+			suspendN) tcname=suspend$gro;;
+			*)        tcname=$tc;;
+		esac
+		file=$qps-$tcname-$run; echo && echo -n "***** PREPARING $file "
+		[ -f mutilate-$file.out ] && { echo "already done"; continue; }
+		groval=$(($gro*1000))
+		ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $groval $POLLVAR show > setup-$file.out
+		printf "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC\n\n" > memcached-$file.out
+		printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time\n\n" >> memcached-$file.out
+		printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC"
 		sleep 1
-		check_port 5556 $CLIENTS || echo "AGENTS FAILED" | tee -a memcached-$file.out
-	}
-	printf "LOAD "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE $MUTARGS --loadonly" || echo "LOAD FAILED" >> memcached-$file.out
-	printf "WARM "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t 5" >/dev/null 2>&1 || echo "WARMUP FAILED" >> memcached-$file.out
-#	ssh $SERVER "sudo sh -c \"echo $file > /dev/kmsg\""
-	$TRACING && perf_start $OTHER $opt_events $time4 $time4 $time4 0
-	$TRACING && sartrace_run $OTHER $time3 $time3
-	tcpcount_start
-	$TRACING && bpftrace_start
-	$TRACING && polltrace_start
-	irqcount_start
-	printf "RUN\n"; timeout $Time2 ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time" | tee mutilate-$file.out # experiment
-	irqcount_stop
-	$TRACING && polltrace_stop
-	$TRACING && bpftrace_stop
-	tcpcount_stop
-	$TRACING && memcached_stats
-	pdsh -w $allclients killall -q mutilate
-	ssh $SERVER killall -q memcached
-	sleep 1
-	kill -9 $(jobs -p) 2>/dev/null
-	ssh $SERVER killall -q -9 memcached 2>/dev/null
-	$TRACING && perf_stop $time4 0
-#	ssh $SERVER "sudo dmesg -T|tail -5" > dmesg-$file.out
+		check_port 11211 $SERVER || echo "SERVER FAILED" | tee -a memcached-$file.out
+		[ "$CLIENTS" ] && {
+			printf "AGENTS "
+			pdsh -w $CLIENTS "ulimit -n 32768 && $MUTILATE -A -T $MUTCORES" 2>/dev/null &
+			sleep 1
+			check_port 5556 $CLIENTS || echo "AGENTS FAILED" | tee -a memcached-$file.out
+		}
+		printf "LOAD "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE $MUTARGS --loadonly" || echo "LOAD FAILED" >> memcached-$file.out
+		printf "WARM "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t 5" >/dev/null 2>&1 || echo "WARMUP FAILED" >> memcached-$file.out
+		# ssh $SERVER "sudo sh -c \"echo $file > /dev/kmsg\""
+		$TRACING && perf_start $OTHER $opt_events 0 0 0 0
+		$TRACING && sartrace_run $OTHER $time3 $time3
+		tcpcount_start
+		$TRACING && bpftrace_start
+		$TRACING && polltrace_start
+		irqcount_start
+		printf "RUN\n"; timeout $Time2 ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time" | tee mutilate-$file.out # experiment
+		irqcount_stop
+		$TRACING && polltrace_stop
+		$TRACING && bpftrace_stop
+		tcpcount_stop
+		$TRACING && memcached_stats
+		pdsh -w $allclients killall -q mutilate
+		ssh $SERVER killall -q memcached
+		sleep 1
+		kill -9 $(jobs -p) 2>/dev/null
+		ssh $SERVER killall -q -9 memcached 2>/dev/null
+		$TRACING && perf_stop 0 0
+		# ssh $SERVER "sudo dmesg -T|tail -5" > dmesg-$file.out
+	done
 done; done; done
 
 exit 0

@@ -1,13 +1,13 @@
-SERVER=$1
-MEMCACHED="work/memcached/memcached"
-MUTILATE="./mutilate"
-PERF="/usr/local/perf/bin/perf"
-FGDIR="~/work/FlameGraph"
-NDCLI="linux/net-next/tools/net/ynl/pyynl/cli.py --no-schema --output-json --spec linux/net-next/Documentation/netlink/specs/netdev.yaml"
+MEMCACHED=work/memcached/memcached
+MUTILATE=./mutilate
 MEMKEYS=1000000
+PERF=perf # /usr/local/perf/bin/perf
+FGDIR=~/work/FlameGraph
+NDCLI="linux/net-next/tools/net/ynl/pyynl/cli.py --no-schema --output-json --spec linux/net-next/Documentation/netlink/specs/netdev.yaml"
 TRACING=true
 COALESCEd="na na na na na na na na na na na na"
 COALESCEx="na na na na na na na na na na na na"
+SERVER=$1
 case $SERVER in
 	red01|red01vm) # mlx4
 		COALESCEd=" on  na 16  44 na na 16  16 na 256 na  na" # default
