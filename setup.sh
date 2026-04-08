@@ -68,7 +68,7 @@ sudo sysctl -w net.core.somaxconn=32768
 }
 
 for f in /sys/devices/system/cpu/cpu*/cpufreq; do
-  [ "$1" = "turbo" ] && {
+  [ "$1" = "scaling" ] && {
 		sudo sh -c "echo schedutil > $f/scaling_governor"
 		sudo sh -c "echo 1200000 > $f/scaling_min_freq"
 	} || {

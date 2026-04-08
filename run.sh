@@ -6,6 +6,7 @@ function usage() {
   echo "$(basename $0) [cp] [options] <server> [<# runs> | clean]"
   echo "Options:"
   echo "-b                 build kernel first"
+  echo "-B                 build kernel (with distclean) first"
   echo "-c num             server cpus"
   echo "-d num             mutilate pipeline depth"
   echo "-h                 hyperthread mode"
@@ -31,6 +32,7 @@ function usage() {
 
 # command-line options: runs, qps, test cases
 opt_build=false
+opt_distclean=false
 unset arg_cores
 arg_depth=1
 opt_ht=false
@@ -43,9 +45,10 @@ TESTCASES=$(show_cases testcases $0)
 arg_defer=20,200
 arg_suspend=20,200
 arg_time=30
-while getopts "bc:d:hm:n:p:q:st:D:S:T:" option; do
+while getopts "bBc:d:hm:n:p:q:st:D:S:T:" option; do
 case $option in
 	b) opt_build=true;;
+	B) opt_build=true; opt_distclean=true;;
 	c) arg_cores=${OPTARG};;
 	d) arg_depth=${OPTARG};;
 	h) opt_ht=true;;
@@ -116,7 +119,11 @@ MUTARGS="-s $SERVER_IP -K fb_key -V fb_value -i fb_ia -r $MEMKEYS"
 
 # build kernel, if requested
 $opt_build && {
-	$(dirname $0)/build.sh $SERVER || exit 1
+	$opt_distclean && {
+		$(dirname $0)/build.sh -Dbiw $SERVER || exit 1
+	} || {
+		$(dirname $0)/build.sh $SERVER || exit 1
+	}
 } || {
 	$(dirname $0)/build.sh -w $SERVER
 }
@@ -152,12 +159,13 @@ for qps in $QPS; do
 for tc in $TESTCASES; do
 	conns=$arg_conns; cpus=$CORES
 	case "$tc" in # testcases case_start
-		base)     CL=d; HTSPLIT=true;  GROTO=0;              POLLVAR="  0        0"; MEMVAR="";;
-		base0c)   CL=x; HTSPLIT=true;  GROTO=0;              POLLVAR="  0        0"; MEMVAR="";;
-		deferN)   CL=d; HTSPLIT=true;  GROTO="$arg_defer";   POLLVAR="100        0"; MEMVAR="";;
-		napibusy) CL=d; HTSPLIT=false; GROTO=200;            POLLVAR="100        0"; MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
-		fullbusy) CL=d; HTSPLIT=false; GROTO=5000;           POLLVAR="100        0"; MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
-		suspendN) CL=d; HTSPLIT=false; GROTO="$arg_suspend"; POLLVAR="100 20000000"; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		baseD)    CL=d; HTSPLIT=true;  GROTO=0;              DEFCNT=0;   IRQTO=0;   MEMVAR="";;
+		baseX)    CL=x; HTSPLIT=true;  GROTO=0;              DEFCNT=0;   IRQTO=0;   MEMVAR="";;
+		defer)    CL=d; HTSPLIT=true;  GROTO="$arg_defer";   DEFCNT=100; IRQTO=0;   MEMVAR="";;
+		napibusy) CL=d; HTSPLIT=false; GROTO=200;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
+		fullbusy) CL=d; HTSPLIT=false; GROTO=5000;           DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
+		suspendD) CL=d; HTSPLIT=false; GROTO="$arg_suspend"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		suspendX) CL=x; HTSPLIT=false; GROTO="$arg_suspend"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		*) echo UNKNOWN TEST CASE $tc; continue;;
 	esac          # testcases esac_end
 	$opt_ht && {
@@ -188,19 +196,21 @@ for tc in $TESTCASES; do
 	MEMSPEC="-t $cpus -N $cpus -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
 	MUTSPEC="-c $conns -q $qps -d $arg_depth -u 0.03 $arg_skip"
 	eval COALESCING=\$COALESCE$CL
+	irqval=$(($IRQTO*1000000))
 	for gro in $GROTO; do
 		case $tc in
-			deferN)   tcname=defer$gro;;
-			suspendN) tcname=suspend$gro;;
+			defer)    tcname=defer$gro;;
+			suspendD) tcname=suspendD$gro;;
+			suspendX) tcname=suspendX$gro;;
 			*)        tcname=$tc;;
 		esac
 		file=$qps-$tcname-$run; echo && echo -n "***** PREPARING $file "
 		[ -f mutilate-$file.out ] && { echo "already done"; continue; }
 		groval=$(($gro*1000))
-		ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $groval $POLLVAR show > setup-$file.out
+		ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $groval $DEFCNT $irqval show > setup-$file.out
 		printf "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC\n\n" > memcached-$file.out
 		printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time\n\n" >> memcached-$file.out
-		printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC"
+		printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC" >> memcached-$file.out
 		sleep 1
 		check_port 11211 $SERVER || echo "SERVER FAILED" | tee -a memcached-$file.out
 		[ "$CLIENTS" ] && {

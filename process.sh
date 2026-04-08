@@ -14,7 +14,7 @@ declare -rA perf_labels=(["cycles"]="cpq"  ["instructions"]="ipq"
  ["mem_uops_retired.all_stores"]="stpq")
 
 declare -a memet
-while read line; do
+ls perfmem-*.out >/dev/null 2>&1 && while read line; do
 	memet[${#memet[@]}]="$line"
 done < <(for i in perfmem-*.out; do grep -FA 50 mem-load $i | grep -FB 50 mem-store | grep -F % | grep -Fv Remote; done | cut -c27- | sort | uniq)
 
@@ -134,11 +134,11 @@ case $OUTPUT in
 		[ $# -gt 0 ] && SORT="sort -n -k $1" || SORT="cat"
 		for q in $QPS; do
 			$RAW || {
-				printf "%10s%6s" testcase load; print_headers
+				printf "%12s%6s" testcase load; print_headers
 			}
 			for t in $TC; do
 				[ $q -eq 0 ] && s=MAX || s=$(($q/1000))K
-				printf "%10s%6s" $t $s
+				printf "%12s%6s" $t $s
 				print_qps; print_avglat; print_95lat; print_99lat; print_cpu; print_ppi; print_perf_perq
 				echo
 			done|$SORT; $RAW || echo
@@ -159,19 +159,19 @@ case $OUTPUT in
 			echo
 		done;;
 	qps)
-		printf "\n%5s %12s" qps testcase; printf "%18s %18s %6s %18s %6s\n\n" avg std cov med spread
+		printf "\n%5s %12s" qps testcase; printf "%18s %18s %6s %18s %8s\n\n" avg std cov med spread
 		for q in $QPS; do for t in $TC; do
 			[ $q -eq 0 ] && s=MAX || s=$(($q/1000))K
-			printf "%5s %12s" $s $t; getnumber $*|awk '{printf "%18.3f %18.3f %6.3f %18.3f %6.3f\n", $2, $4, $5, $6, $7}'
+			printf "%5s %12s" $s $t; getnumber $*|awk '{printf "%18.3f %18.3f %6.3f %18.3f %8.3f\n", $2, $4, $5, $6, $7}'
 		done|$SORT; echo; done;;
 	tc)
-		printf "\n%12s %5s" testcase qps; printf "%18s %18s %6s %18s %6s\n\n" avg std cov med spread
+		printf "\n%12s %5s" testcase qps; printf "%18s %18s %6s %18s %8s\n\n" avg std cov med spread
 		for t in $TC; do for q in $QPS; do
 			[ $q -eq 0 ] && s=MAX || s=$(($q/1000))K
-			printf "%12s %5s" $t $s; getnumber $*|awk '{printf "%18.3f %18.3f %6.3f %18.3f %6.3f\n", $2, $4, $5, $6, $7}'
+			printf "%12s %5s" $t $s; getnumber $*|awk '{printf "%18.3f %18.3f %6.3f %18.3f %8.3f\n", $2, $4, $5, $6, $7}'
 		done; echo; done;;
 	xpq)
-		printf "\n%5s %12s" qps testcase; printf "%18s %18s %6s %18s %6s\n\n" avg std cov med spread
+		printf "\n%5s %12s" qps testcase; printf "%18s %18s %6s %18s %8s\n\n" avg std cov med spread
 		for q in $QPS; do for t in $TC; do
 			[ $q -eq 0 ] && s=MAX || s=$(($q/1000))K
 			printf "%5s %12s" $s $t
@@ -179,8 +179,8 @@ case $OUTPUT in
 				wrk=$(grep -Fh QPS mutilate-$q-$t-$r.out|awk '{print $4}')
 				cnt=$(grep -Fh $COUNT perf-$q-$t-$r.out|awk '{print $1}')
 				tim=$(grep -A10 $COUNT perf-$q-$t-$r.out|grep -F elapsed|awk '{print $1}')
-				[ -z "$wrk" ] || echo $cnt $tim $wrk | awk '{printf "%18.3f\n", $1 / ($2 * $3)}'
-			done | avg.sh 1 | awk '{printf "%18.3f %18.3f %6.3f %18.3f %6.3f\n", $2, $4, $5, $6, $7}'
+				[ -z "$wrk" ] || [ -z "$tim" ] || echo $cnt $tim $wrk | awk '{printf "%18.3f\n", $1 / ($2 * $3)}'
+			done | avg.sh 1 | awk '{printf "%18.3f %18.3f %6.3f %18.3f %8.3f\n", $2, $4, $5, $6, $7}'
 		done | $SORT; echo; done;;
 	*)   echo internal error; exit 1;;
 esac

@@ -69,8 +69,8 @@ function tcpcount_stop() {
 }
 
 function bpftrace_start() {
-	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_poll { @[args->work] = count(); }'" > poll-$file.out
-#	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_debug { @[args->op,args->napi_id,args->cpu,args->data] = count(); }'" > napi-$file.out
+	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_poll { @[args->work] = count(); }' | sort -g -k 2 -t[" > poll-$file.out
+#	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_debug { @[args->op,args->napi_id,args->cpu,args->data] = count(); }' | sort -g -k 2 -t[" > napi-$file.out
 }
 
 function bpftrace_stop() {
