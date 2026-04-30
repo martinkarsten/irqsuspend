@@ -3,10 +3,10 @@
 # build modified libevent and memcached
 sudo apt install autoconf cmake libssl-dev pkg-config
 patchdir=$HOME
-git clone --depth 1 --branch 1.6.40 https://github.com/memcached/memcached.git
+git clone --depth 1 --branch 1.6.41 https://github.com/memcached/memcached.git
 cd memcached
 ./autogen.sh
-patch -p1 < $patchdir/memcached-1.6.40.patch
+patch -p1 < $patchdir/memcached-1.6.41.patch
 git clone --depth 1 --branch release-2.1.12-stable https://github.com/libevent/libevent.git
 patch -d libevent -p1 < $patchdir/libevent.patch
 cmake -S libevent -B libevent -DCMAKE_INSTALL_PREFIX=. -DEVENT__LIBRARY_TYPE=SHARED

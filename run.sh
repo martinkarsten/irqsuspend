@@ -7,13 +7,15 @@ function usage() {
   echo "Options:"
   echo "-b                 build kernel first"
   echo "-B                 build kernel (with distclean) first"
-  echo "-c num             server cpus"
+  echo "-c num             number of server cpus"
+  echo "-C num             number of client machines"
+  echo "-P                 disable thread pinning"
   echo "-d num             mutilate pipeline depth"
-  echo "-h                 hyperthread mode"
+  echo "-h                 use hyperthreading mode"
   echo "-n num             connections per mutilate thread"
   echo "-m num             number of mutilate threads per client"
   echo "-p ev1,ev2,...     perf event set"
-  echo "-q qps1,qps2,...   load rates"
+  echo "-q qps1,qps2,...   offered load rates"
   echo "-s                 set skip flag (-S) in mutilate"
   echo "-t test1,test2,... test cases"
   echo "-D t1,t2,t3,...    gro-timeouts (in usec) for defer experiment"
@@ -27,6 +29,7 @@ function usage() {
 	[ -f $(basename $0) ] && ERROR scripts already present in this directory
 	cp $(dirname $0)/*.sh .
 	shift
+	echo ./run.sh $* > exp.txt
 	exec ./run.sh $*
 }
 
@@ -34,6 +37,8 @@ function usage() {
 opt_build=false
 opt_distclean=false
 unset arg_cores
+arg_clients=0
+arg_pin="-Q"
 arg_depth=1
 opt_ht=false
 arg_conns=24
@@ -45,11 +50,13 @@ TESTCASES=$(show_cases testcases $0)
 arg_defer=20,200
 arg_suspend=20,200
 arg_time=30
-while getopts "bBc:d:hm:n:p:q:st:D:S:T:" option; do
+while getopts "bBc:C:d:hm:n:p:Pq:st:D:S:T:" option; do
 case $option in
 	b) opt_build=true;;
 	B) opt_build=true; opt_distclean=true;;
 	c) arg_cores=${OPTARG};;
+	C) arg_clients=${OPTARG};;
+	P) unset arg_pin;;
 	d) arg_depth=${OPTARG};;
 	h) opt_ht=true;;
 	n) arg_conns=${OPTARG};;
@@ -91,6 +98,18 @@ $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER
 
 arg_defer="$(echo $arg_defer|tr , ' ')"
 arg_suspend="$(echo $arg_suspend|tr , ' ')"
+
+[ "$CLIENTS" ] && [ $arg_clients -gt 0 ] && {
+	unset TMPCLIENTS
+	cnt=1
+	for m in $(echo $CLIENTS|tr , ' '); do
+		[ $cnt -ge $arg_clients ] && break
+		[ $cnt -eq 1 ] && TMPCLIENTS=$m || TMPCLIENTS+=" $m"
+		((cnt+=1))
+	done
+	[ $cnt -lt $arg_clients ] && echo WARNING: Only $cnt clients available.
+	CLIENTS="$TMPCLIENTS"
+}
 
 # print summary
 echo "server: $SERVER; driver: $DRIVER; clients: $CLIENTS"
@@ -193,7 +212,7 @@ for tc in $TESTCASES; do
 		allcpuset=$runcpuset
 		irqs=$cpus
 	}
-	MEMSPEC="-t $cpus -N $cpus -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
+	MEMSPEC="-t $cpus -N $cpus $arg_pin -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
 	MUTSPEC="-c $conns -q $qps -d $arg_depth -u 0.03 $arg_skip"
 	eval COALESCING=\$COALESCE$CL
 	irqval=$(($IRQTO*1000000))
