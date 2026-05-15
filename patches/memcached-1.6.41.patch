@@ -184,10 +184,18 @@ index f1cf1bf..77757df 100644
          if (! t->base) {
              fprintf(stderr, "Can't allocate event base\n");
 diff --git a/thread.c b/thread.c
-index 9ddbefe..aaaa92e 100644
+index 9ddbefe..9d205ac 100644
 --- a/thread.c
 +++ b/thread.c
-@@ -423,6 +423,7 @@ static void setup_thread(LIBEVENT_THREAD *me) {
+@@ -17,6 +17,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <pthread.h>
++#include <xmmintrin.h>
+ 
+ #include "queue.h"
+ #include "tls.h"
+@@ -423,6 +424,7 @@ static void setup_thread(LIBEVENT_THREAD *me) {
      ev_config = event_config_new();
      event_config_set_flag(ev_config, EVENT_BASE_FLAG_NOLOCK);
      me->base = event_base_new_with_config(ev_config);
@@ -195,20 +203,20 @@ index 9ddbefe..aaaa92e 100644
      event_config_free(ev_config);
  #else
      me->base = event_init();
-@@ -522,7 +523,11 @@ static void *worker_libevent(void *arg) {
+@@ -522,7 +524,11 @@ static void *worker_libevent(void *arg) {
  
      register_thread_initialized();
      while (!event_base_got_exit(me->base)) {
 -        event_base_loop(me->base, EVLOOP_ONCE);
 +        if (settings.busy) {
-+            event_base_loop(me->base, EVLOOP_ONCE | EVLOOP_NONBLOCK);
++            if (!event_base_loop(me->base, EVLOOP_ONCE | EVLOOP_NONBLOCK)) _mm_pause();
 +        } else {
 +            event_base_loop(me->base, EVLOOP_ONCE);
 +        }
          // Run IO queues after the event loop to catch things like
          // re-submissions from proxy callbacks.
          thread_io_queue_submit(me);
-@@ -742,6 +747,21 @@ select:
+@@ -742,6 +748,21 @@ select:
      for (i = 0; i < settings.num_threads; i++) {
           thread = threads + i;
           if (last_thread_by_napi_id < i) {

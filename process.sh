@@ -185,7 +185,7 @@ case $OUTPUT in
 	*)   echo internal error; exit 1;;
 esac
 
-$perf_loads && {
+$perf_loads && [ ${#memet[@]} -gt 0 ] && {
 	echo Memory Event Types
 	for ((i=0;i<${#memet[@]};i+=1)); do
 		echo et$i: ${memet[i]}

@@ -11,6 +11,7 @@ function usage() {
   echo "-C num             number of client machines"
   echo "-P                 disable thread pinning"
   echo "-d num             mutilate pipeline depth"
+  echo "-F mode            CPU frequency scaling: default/none, scaling, turbo"
   echo "-h                 use hyperthreading mode"
   echo "-n num             connections per mutilate thread"
   echo "-m num             number of mutilate threads per client"
@@ -19,7 +20,8 @@ function usage() {
   echo "-s                 set skip flag (-S) in mutilate"
   echo "-t test1,test2,... test cases"
   echo "-D t1,t2,t3,...    gro-timeouts (in usec) for defer experiment"
-  echo "-S t1,t2,t3,...    gro-timeouts (in usec) for suspend experiment"
+  echo "-S t1,t2,t3,...    gro-timeouts (in usec) for suspendD experiment"
+  echo "-X t1,t2,t3,...    gro-timeouts (in usec) for suspendX experiment"
   echo "-T duration        duration of each in seconds"
   exit 0
 }
@@ -39,6 +41,7 @@ opt_distclean=false
 unset arg_cores
 arg_clients=0
 arg_pin="-Q"
+arg_scaling="none"
 arg_depth=1
 opt_ht=false
 arg_conns=24
@@ -48,9 +51,10 @@ unset arg_qps
 unset arg_skip
 TESTCASES=$(show_cases testcases $0)
 arg_defer=20,200
-arg_suspend=20,200
+arg_suspendD=20,200
+arg_suspendX=0,10
 arg_time=30
-while getopts "bBc:C:d:hm:n:p:Pq:st:D:S:T:" option; do
+while getopts "bBc:C:d:F:hm:n:p:Pq:st:D:S:X:T:" option; do
 case $option in
 	b) opt_build=true;;
 	B) opt_build=true; opt_distclean=true;;
@@ -58,6 +62,7 @@ case $option in
 	C) arg_clients=${OPTARG};;
 	P) unset arg_pin;;
 	d) arg_depth=${OPTARG};;
+	F) arg_scaling=${OPTARG};;
 	h) opt_ht=true;;
 	n) arg_conns=${OPTARG};;
 	m) arg_mutcores=${OPTARG};;
@@ -66,7 +71,8 @@ case $option in
 	s) arg_skip=" -S";;
 	t) TESTCASES=$(echo ${OPTARG}|tr , ' ');;
 	D) arg_defer=${OPTARG};;
-	S) arg_suspend=${OPTARG};;
+	S) arg_suspendD=${OPTARG};;
+	X) arg_suspendX=${OPTARG};;
 	T) arg_time=${OPTARG};;
 	*) usage;;
 esac; done
@@ -97,7 +103,14 @@ $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER
 [ $# -gt 0 ] && usage
 
 arg_defer="$(echo $arg_defer|tr , ' ')"
-arg_suspend="$(echo $arg_suspend|tr , ' ')"
+arg_suspendD="$(echo $arg_suspendD|tr , ' ')"
+arg_suspendX="$(echo $arg_suspendX|tr , ' ')"
+
+case $arg_scaling in
+	scaling|turbo) ;;
+	default|none)  unset arg_scaling;;
+	*)             ERROR: unknown scaling scheme: $arg_scaling;;
+esac
 
 [ "$CLIENTS" ] && [ $arg_clients -gt 0 ] && {
 	unset TMPCLIENTS
@@ -114,7 +127,7 @@ arg_suspend="$(echo $arg_suspend|tr , ' ')"
 # print summary
 echo "server: $SERVER; driver: $DRIVER; clients: $CLIENTS"
 echo "tests: $TESTCASES; rates: $QPS; runs: $RUNS"
-echo "defer/gro: $arg_defer; suspend/gro: $arg_suspend"
+echo "defer/gro: $arg_defer; suspendD/gro: $arg_suspendD; suspendX/gro: $arg_suspendX"
 echo "cores: $CORES; ht: $opt_ht; conns: $arg_conns; mutcores: $MUTCORES"
 
 [ -z "$CLIENTS" ] && allclients="$DRIVER" || allclients="$DRIVER,$CLIENTS"
@@ -156,13 +169,17 @@ scp $files $SERVER: >/dev/null 2>&1 &
 for h in $(echo $allclients|tr , ' '); do scp $dir/tcp.sh $h: >/dev/null 2>&1 & done
 wait
 
+# checking perf
+ssh $SERVER $PERF --help >/dev/null 2>&1 || PERF=$PERFALT
+echo perf is $PERF
+
 trap "echo cleaning up; cleanup; wait; check_last_file" EXIT
 trap "exit 1" SIGHUP SIGINT SIGQUIT SIGTERM
 
 [ "$RUNS" = "clean" ] && exit 0 # exit trap cleans up
 echo "cleaning up"; cleanup
 
-ssh $SERVER ./setup.sh
+ssh $SERVER ./setup.sh $arg_scaling
 ssh $SERVER ./setup.sh -c $BASECORE-$(($BASECORE + $MAXCORES - 1))
 ssh $SERVER ./irq.sh $IFACE clean
 
@@ -178,13 +195,13 @@ for qps in $QPS; do
 for tc in $TESTCASES; do
 	conns=$arg_conns; cpus=$CORES
 	case "$tc" in # testcases case_start
-		baseD)    CL=d; HTSPLIT=true;  GROTO=0;              DEFCNT=0;   IRQTO=0;   MEMVAR="";;
-		baseX)    CL=x; HTSPLIT=true;  GROTO=0;              DEFCNT=0;   IRQTO=0;   MEMVAR="";;
-		defer)    CL=d; HTSPLIT=true;  GROTO="$arg_defer";   DEFCNT=100; IRQTO=0;   MEMVAR="";;
-		napibusy) CL=d; HTSPLIT=false; GROTO=200;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
-		fullbusy) CL=d; HTSPLIT=false; GROTO=5000;           DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
-		suspendD) CL=d; HTSPLIT=false; GROTO="$arg_suspend"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-		suspendX) CL=x; HTSPLIT=false; GROTO="$arg_suspend"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		baseD)    CL=d; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
+		baseX)    CL=x; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
+		defer)    CL=d; HTSPLIT=true;  GROTO="$arg_defer";    DEFCNT=100; IRQTO=0;   MEMVAR="";;
+		napibusy) CL=d; HTSPLIT=false; GROTO=200;             DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
+		fullbusy) CL=d; HTSPLIT=false; GROTO=5000;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
+		suspendD) CL=d; HTSPLIT=false; GROTO="$arg_suspendD"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		suspendX) CL=x; HTSPLIT=false; GROTO="$arg_suspendX"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		*) echo UNKNOWN TEST CASE $tc; continue;;
 	esac          # testcases esac_end
 	$opt_ht && {
@@ -241,7 +258,7 @@ for tc in $TESTCASES; do
 		printf "LOAD "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE $MUTARGS --loadonly" || echo "LOAD FAILED" >> memcached-$file.out
 		printf "WARM "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t 5" >/dev/null 2>&1 || echo "WARMUP FAILED" >> memcached-$file.out
 		# ssh $SERVER "sudo sh -c \"echo $file > /dev/kmsg\""
-		$TRACING && perf_start $OTHER $opt_events 0 0 0 0
+		$TRACING && perf_start $OTHER $opt_events $time3 $time3 0 0
 		$TRACING && sartrace_run $OTHER $time3 $time3
 		tcpcount_start
 		$TRACING && bpftrace_start

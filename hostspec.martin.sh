@@ -1,8 +1,7 @@
 MEMCACHED=work/memcached/memcached
 MUTILATE=./mutilate
 MEMKEYS=1000000
-#PERF=/usr/local/perf/bin/perf
-PERF=perf
+PERFALT=/usr/local/perf/bin/perf
 FGDIR=~/work/FlameGraph
 NDCLI="linux/net-next/tools/net/ynl/pyynl/cli.py --no-schema --output-json --spec linux/net-next/Documentation/netlink/specs/netdev.yaml"
 TRACING=true
