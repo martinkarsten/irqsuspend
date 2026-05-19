@@ -11,7 +11,7 @@ SERVER=$1
 case $SERVER in
 	red01|red01vm) # mlx4
 		COALESCEd=" on  na 16  44 na na 16  16 na 256 na  na" # default
-		COALESCEx="off  na  0  44 na na 16  16 na 256 na  na" # RX coalescing off
+		COALESCEx="off  na  0   1 na na 16  16 na 256 na  na" # RX coalescing off
 		;;
 	tilly01|tilly01vm|tilly02|node10) # mlx5
 		COALESCEd=" on  on  8 128 na na  8 128 na na  on off" # default

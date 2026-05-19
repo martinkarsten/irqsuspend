@@ -7,14 +7,15 @@ function usage() {
   echo "Options:"
   echo "-b                 build kernel first"
   echo "-B                 build kernel (with distclean) first"
+  echo "-H <host>          build kernel on host <host>"
   echo "-c num             number of server cpus"
   echo "-C num             number of client machines"
   echo "-P                 disable thread pinning"
   echo "-d num             mutilate pipeline depth"
   echo "-F mode            CPU frequency scaling: default/none, scaling, turbo"
   echo "-h                 use hyperthreading mode"
-  echo "-n num             connections per mutilate thread"
   echo "-m num             number of mutilate threads per client"
+  echo "-n num             connections per mutilate thread"
   echo "-p ev1,ev2,...     perf event set"
   echo "-q qps1,qps2,...   offered load rates"
   echo "-s                 set skip flag (-S) in mutilate"
@@ -36,16 +37,16 @@ function usage() {
 }
 
 # command-line options: runs, qps, test cases
-opt_build=false
-opt_distclean=false
+unset opt_build
+unset opt_buildhost
 unset arg_cores
 arg_clients=0
 arg_pin="-Q"
 arg_scaling="none"
 arg_depth=1
 opt_ht=false
-arg_conns=24
 unset arg_mutcores
+arg_conns=24
 opt_events="cycles,instructions,mem_uops_retired.all_loads,mem_uops_retired.all_stores"
 unset arg_qps
 unset arg_skip
@@ -54,18 +55,19 @@ arg_defer=20,200
 arg_suspendD=20,200
 arg_suspendX=0,10
 arg_time=30
-while getopts "bBc:C:d:F:hm:n:p:Pq:st:D:S:X:T:" option; do
+while getopts "bBH:c:C:d:F:hm:n:p:Pq:st:D:S:X:T:" option; do
 case $option in
-	b) opt_build=true;;
-	B) opt_build=true; opt_distclean=true;;
+	b) opt_build="-bi";;
+	B) opt_build="-biD";;
+	H) opt_buildhost=${OPTARG};;
 	c) arg_cores=${OPTARG};;
 	C) arg_clients=${OPTARG};;
 	P) unset arg_pin;;
 	d) arg_depth=${OPTARG};;
 	F) arg_scaling=${OPTARG};;
 	h) opt_ht=true;;
-	n) arg_conns=${OPTARG};;
 	m) arg_mutcores=${OPTARG};;
+	n) arg_conns=${OPTARG};;
 	p) opt_events=${OPTARG};;
 	q) arg_qps=$(echo ${OPTARG}|tr , ' ');;
 	s) arg_skip=" -S";;
@@ -150,15 +152,7 @@ check_last_file() {
 MUTARGS="-s $SERVER_IP -K fb_key -V fb_value -i fb_ia -r $MEMKEYS"
 
 # build kernel, if requested
-$opt_build && {
-	$opt_distclean && {
-		$(dirname $0)/build.sh -Dbiw $SERVER || exit 1
-	} || {
-		$(dirname $0)/build.sh $SERVER || exit 1
-	}
-} || {
-	$(dirname $0)/build.sh -w $SERVER
-}
+$(dirname $0)/build.sh $opt_build -w $SERVER $opt_buildhost || exit 1
 
 # copy script files
 echo "copying scripts to server and clients"

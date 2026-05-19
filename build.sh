@@ -48,7 +48,11 @@ esac; done
 }
 
 [ $# -gt 0 ] && target=$1 || usage
-[ $# -gt 1 ] && buildhost=$2 || buildhost=kosa64
+
+[ $# -gt 1 ] && buildhost=$2 || {
+	[ "$target" = "husky10" ] && buildhost=kosi32 || buildhost=kosa64
+}
+
 [ $# -gt 2 ] && scphelper=$3 || scphelper=kalli
 
 dir=$(dirname $0)
@@ -82,7 +86,7 @@ $opt_setup && {
 }
 
 $opt_transfer && [ "$buildhost" != "$target" ] && {
-	[ "$HOSTNAME" = "$scphelper" ] && unset SCPHOST || SCPHOST="ssh $scphelper"
+	[ "$HOSTNAME" = "$scphelper" ] && unset SCPHOST || SCPHOST="ssh -t $scphelper"
 	ssh $target 'rm -f linux/*.deb'
 	$SCPHOST scp $buildhost:linux/linux-{headers,image}-*.deb $target:linux/ || exit 1
 }
