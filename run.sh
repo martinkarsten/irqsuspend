@@ -191,10 +191,10 @@ for tc in $TESTCASES; do
 	case "$tc" in # testcases case_start
 		baseD)    CL=d; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
 		baseX)    CL=x; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
-		defer)    CL=d; HTSPLIT=true;  GROTO="$arg_defer";    DEFCNT=100; IRQTO=0;   MEMVAR="";;
-		napibusy) CL=d; HTSPLIT=false; GROTO=200;             DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
-		fullbusy) CL=d; HTSPLIT=false; GROTO=5000;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
-		suspendD) CL=d; HTSPLIT=false; GROTO="$arg_suspendD"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		defer)    CL=x; HTSPLIT=true;  GROTO="$arg_defer";    DEFCNT=100; IRQTO=0;   MEMVAR="";;
+		napibusy) CL=x; HTSPLIT=false; GROTO=200;             DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
+		fullbusy) CL=x; HTSPLIT=false; GROTO=5000;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
+		suspendD) CL=x; HTSPLIT=false; GROTO="$arg_suspendD"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		suspendX) CL=x; HTSPLIT=false; GROTO="$arg_suspendX"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		*) echo UNKNOWN TEST CASE $tc; continue;;
 	esac          # testcases esac_end
