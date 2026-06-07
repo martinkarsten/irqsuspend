@@ -35,13 +35,21 @@ function check_port() {
 	timeout 30s pdsh -w $* "while ! $SOCAT /dev/null TCP:localhost:$port 2>/dev/null; do sleep 1; done"
 }
 
+# $1: cpu set
+# $2: event set
+# $3: sleep before profiling
+# $4: event profiling
+# $5: memory profiling
+# $6: flamegraph
 function perf_start() {
 	ssh -f $SERVER "sleep $3; \
-	          [ $4 -gt 0 ] && taskset -c $1 $PERF stat -C $allcpuset -e $2 --no-big-num -- sleep $4 2>&1; \
-	          [ $5 -gt 0 ] && taskset -c $1 $PERF mem record -C $allcpuset -F max -o perf.mem.data --ldlat 0 -- sleep $5 2>/dev/null; \
-	          [ $6 -gt 0 ] && taskset -c $1 $PERF record  -g -C $allcpuset -F max -o perf.data -- sleep $6 2>/dev/null" > perf-$file.out
+		[ $4 -gt 0 ] && taskset -c $1 $PERF stat -C $allcpuset -e $2 --no-big-num -- sleep $4 2>&1; \
+		[ $5 -gt 0 ] && taskset -c $1 $PERF mem record -C $allcpuset -F max -o perf.mem.data --ldlat 0 -- sleep $5 2>/dev/null; \
+		[ $6 -gt 0 ] && taskset -c $1 $PERF record  -g -C $allcpuset -F max -o perf.fg.data -- sleep $6 2>/dev/null" > perf-$file.out
 }
 
+# $1: stop perf memory profiling
+# $2: flamegraph
 function perf_stop() {
 	[ $1 -gt 0 ] && {
 		# need ssh -t here, otherwise 'perf mem report' does not support --stdio / --sort options
@@ -50,9 +58,9 @@ function perf_stop() {
 	}
 	[ $2 -gt 0 ] && {
 		# need ssh -t here, otherwise 'perf script' assumes that stdin is a file and won't run
-		ssh -t $SERVER "$PERF script >out.perf && $FGDIR/stackcollapse-perf.pl out.perf >out.folded && $FGDIR/flamegraph.pl out.folded >flamegraph.svg"
+		ssh -t $SERVER "$PERF script -i perf.fg.data >out.perf && $FGDIR/stackcollapse-perf.pl out.perf >out.folded && $FGDIR/flamegraph.pl out.folded >flamegraph.svg"
 		scp $SERVER:flamegraph.svg flamegraph-$file.svg
-		ssh $SERVER "rm -f perf.data out.perf out.folded flamegraph.svg"
+		ssh $SERVER "rm -f perf.fg.data out.perf out.folded flamegraph.svg"
 	}
 }
 
@@ -69,7 +77,7 @@ function tcpcount_stop() {
 }
 
 function bpftrace_start() {
-	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_poll { @[args->work] = count(); }' | sort -g -k 2 -t[" > poll-$file.out
+	ssh -f $SERVER "sudo $BPFTRACE -q -e 'tracepoint:napi:napi_poll { @[args->work] = count(); }' | sort -g -k 2 -t[" > poll-$file.out
 #	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_debug { @[args->op,args->napi_id,args->cpu,args->data] = count(); }' | sort -g -k 2 -t[" > napi-$file.out
 }
 

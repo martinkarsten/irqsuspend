@@ -11,7 +11,9 @@ function usage() {
 
 declare -rA perf_labels=(["cycles"]="cpq"  ["instructions"]="ipq"
  ["mem_uops_retired.all_loads"]="ldpq"
- ["mem_uops_retired.all_stores"]="stpq")
+ ["mem_uops_retired.all_stores"]="stpq"
+ ["mem_inst_retired.all_loads"]="ldpq"
+ ["mem_inst_retired.all_stores"]="stpq")
 
 declare -a memet
 ls perfmem-*.out >/dev/null 2>&1 && while read line; do
@@ -48,7 +50,7 @@ echo $QPS|grep -q "^0 " && QPS="$(echo $QPS|cut -f2- -d' ') 0"
 
 ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|sort|uniq) || unset pcounters
 [[ $pcounters == *"cycles"* ]] && [[ $pcounters == *"instructions"* ]] && perf_ipc=true || perf_ipc=false
-[[ $pcounters == *"mem_uops_retired.all_loads"* ]] && perf_loads=true || perf_loads=false
+[[ $pcounters == *"_retired.all_loads"* ]] && perf_loads=true || perf_loads=false
 
 function getnumber() {
 	pos=$1
@@ -83,7 +85,7 @@ function print_headers {
 		$perf_ipc && [[ $c == "instructions" ]] && printf "%8s" ipc
 	done
 	$perf_loads && for ((i=0;i<${#memet[@]};i+=1)); do
-		printf "%6s" et$i
+		printf "%6s" et$((i+1))
 	done
 	echo
 }
@@ -103,6 +105,7 @@ function print_perf_perq {
 		esac
 		$perf_loads && case $c in
 			mem_uops_retired.all_loads) loadcount=$val;;
+			mem_inst_retired.all_loads) loadcount=$val;;
 		esac
 	done # | ($PERCENT && awk '{printf "%8.0f%8.0f%8.2f%8.2f%8.2f%8.2f%8.2f%8.2f%8.0f%8.2f", $1, $2, $3, 100*$4/$9, 100*$5/$9, 100*$6/$9, 100*$7/$9, 100*$8/$9, $9, 100*($4+$5+$6+$7+$8)/$9}' || cat)
 	$perf_loads && ls perfmem-$q-$t-*.out >/dev/null 2>&1 && {
@@ -188,7 +191,7 @@ esac
 $perf_loads && [ ${#memet[@]} -gt 0 ] && {
 	echo Memory Event Types
 	for ((i=0;i<${#memet[@]};i+=1)); do
-		echo et$i: ${memet[i]}
+		echo et$((i+1)): ${memet[i]}
 	done
 }
 

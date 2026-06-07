@@ -47,7 +47,9 @@ arg_depth=1
 opt_ht=false
 unset arg_mutcores
 arg_conns=24
-opt_events="cycles,instructions,mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+opt_events="cycles,instructions"
+add_events=true
+unset add_opt_events
 unset arg_qps
 unset arg_skip
 TESTCASES=$(show_cases testcases $0)
@@ -68,7 +70,7 @@ case $option in
 	h) opt_ht=true;;
 	m) arg_mutcores=${OPTARG};;
 	n) arg_conns=${OPTARG};;
-	p) opt_events=${OPTARG};;
+	p) opt_events=${OPTARG}; add_events=false;;
 	q) arg_qps=$(echo ${OPTARG}|tr , ' ');;
 	s) arg_skip=" -S";;
 	t) TESTCASES=$(echo ${OPTARG}|tr , ' ');;
@@ -83,13 +85,16 @@ shift $(($OPTIND - 1))
 # client & server settings based on server name
 [ $# -gt 0 ] || usage
 case $1 in
-red01|red01vm|small|tilly01|tilly01vm|tilly02|node10|husky10)
+atlas109|red01|red01vm|small|tilly01|tilly01vm|tilly02|node10|husky10)
 	hostfile=$(dirname $0)/hostspec.martin.sh;;
 *)
 	hostfile=$(dirname $0)/hostspec.$1.sh;;
 esac
 [ -f $hostfile ] && source $hostfile || ERROR cannot find $hostfile
 shift
+
+
+$add_events && [ ! -z "$add_opt_events" ] && opt_events+=",$add_opt_events"
 
 # process options and arguments
 $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER

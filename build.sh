@@ -50,7 +50,11 @@ esac; done
 [ $# -gt 0 ] && target=$1 || usage
 
 [ $# -gt 1 ] && buildhost=$2 || {
-	[ "$target" = "husky10" ] && buildhost=kosi32 || buildhost=kosa64
+	case $target in
+		husky10)  buildhost=kosi32;;
+		atlas109) buildhost=kosi32;;
+		*)        buildhost=kosa64;;
+	esac
 }
 
 [ $# -gt 2 ] && scphelper=$3 || scphelper=kalli

@@ -57,27 +57,28 @@ sudo find /sys/kernel/tracing/ -type d -exec chmod go+x {} \;
 sudo sysctl -w net.ipv4.tcp_max_syn_backlog=32768
 sudo sysctl -w net.core.somaxconn=32768
 
-[ -d /sys/devices/system/cpu/intel_pstate ] && {
-	[ "$1" = "scaling" ] && minpct=1 || minpct=100
-	[ "$1" = "turbo" ] && noturbo=0 || noturbo=1
-	sudo sh -c "echo  $minpct > /sys/devices/system/cpu/intel_pstate/min_perf_pct"
-	sudo sh -c "echo      100 > /sys/devices/system/cpu/intel_pstate/max_perf_pct"
-	sudo sh -c "echo $noturbo > /sys/devices/system/cpu/intel_pstate/no_turbo"
-} || {
-	echo
-	echo WARNING: intel_pstate not found
-	echo
-}
-
-for f in /sys/devices/system/cpu/cpu*/cpufreq; do
-  [ "$1" = "scaling" ] && {
-		sudo sh -c "echo schedutil > $f/scaling_governor"
-		sudo sh -c "echo 1 > $f/scaling_min_freq"
+[ -d /sys/devices/system/cpu/intel_uncore_frequency ] || {
+	[ -d /sys/devices/system/cpu/intel_pstate ] && {
+		[ "$1" = "scaling" ] && minpct=1 || minpct=100
+		[ "$1" = "turbo" ] && noturbo=0 || noturbo=1
+		sudo sh -c "echo  $minpct > /sys/devices/system/cpu/intel_pstate/min_perf_pct"
+		sudo sh -c "echo      100 > /sys/devices/system/cpu/intel_pstate/max_perf_pct"
+		sudo sh -c "echo $noturbo > /sys/devices/system/cpu/intel_pstate/no_turbo"
 	} || {
-		sudo sh -c "echo performance > $f/scaling_governor"
-		sudo sh -c "cat $f/cpuinfo_max_freq > $f/scaling_min_freq"
+		echo
+		echo WARNING: intel_pstate not found
+		echo
 	}
-done
+	for f in /sys/devices/system/cpu/cpu*/cpufreq; do
+	  [ "$1" = "scaling" ] && {
+			sudo sh -c "echo schedutil > $f/scaling_governor"
+			sudo sh -c "echo 1 > $f/scaling_min_freq"
+		} || {
+			sudo sh -c "echo performance > $f/scaling_governor"
+			sudo sh -c "cat $f/cpuinfo_max_freq > $f/scaling_min_freq"
+		}
+	done
+}
 
 # echo -1 | sudo tee /proc/sys/kernel/sched_rt_runtime_us
 
