@@ -39,45 +39,45 @@ function usage() {
 # command-line options: runs, qps, test cases
 unset opt_build
 unset opt_buildhost
-unset arg_cores
-arg_clients=0
-arg_pin="-Q"
-arg_scaling="none"
-arg_depth=1
+unset opt_cores
+opt_clients=0
+opt_pin="-Q"
+opt_scaling="none"
+opt_depth=1
 opt_ht=false
-unset arg_mutcores
-arg_conns=24
+unset opt_mutcores
+opt_conns=24
 opt_events="cycles,instructions"
 add_events=true
 unset add_opt_events
-unset arg_qps
-unset arg_skip
+unset opt_qps
+unset opt_skip
 TESTCASES=$(show_cases testcases $0)
-arg_defer=20,200
-arg_suspendD=20,200
-arg_suspendX=0,10
-arg_time=30
+opt_defer=20,200
+opt_suspendD=20,200
+opt_suspendX=0,10
+opt_time=30
 while getopts "bBH:c:C:d:F:hm:n:p:Pq:st:D:S:X:T:" option; do
 case $option in
 	b) opt_build="-bi";;
 	B) opt_build="-biD";;
 	H) opt_buildhost=${OPTARG};;
-	c) arg_cores=${OPTARG};;
-	C) arg_clients=${OPTARG};;
-	P) unset arg_pin;;
-	d) arg_depth=${OPTARG};;
-	F) arg_scaling=${OPTARG};;
+	c) opt_cores=${OPTARG};;
+	C) opt_clients=${OPTARG};;
+	P) unset opt_pin;;
+	d) opt_depth=${OPTARG};;
+	F) opt_scaling=${OPTARG};;
 	h) opt_ht=true;;
-	m) arg_mutcores=${OPTARG};;
-	n) arg_conns=${OPTARG};;
+	m) opt_mutcores=${OPTARG};;
+	n) opt_conns=${OPTARG};;
 	p) opt_events=${OPTARG}; add_events=false;;
-	q) arg_qps=$(echo ${OPTARG}|tr , ' ');;
-	s) arg_skip=" -S";;
+	q) opt_qps=$(echo ${OPTARG}|tr , ' ');;
+	s) opt_skip=" -S";;
 	t) TESTCASES=$(echo ${OPTARG}|tr , ' ');;
-	D) arg_defer=${OPTARG};;
-	S) arg_suspendD=${OPTARG};;
-	X) arg_suspendX=${OPTARG};;
-	T) arg_time=${OPTARG};;
+	D) opt_defer=${OPTARG};;
+	S) opt_suspendD=${OPTARG};;
+	X) opt_suspendX=${OPTARG};;
+	T) opt_time=${OPTARG};;
 	*) usage;;
 esac; done
 shift $(($OPTIND - 1))
@@ -99,43 +99,43 @@ $add_events && [ ! -z "$add_opt_events" ] && opt_events+=",$add_opt_events"
 # process options and arguments
 $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER
 
-[[ $arg_qps ]] && QPS=$arg_qps || QPS="0 $QPS"
+[[ $opt_qps ]] && QPS=$opt_qps || QPS="0 $QPS"
 
-[[ $arg_cores ]] && [ $arg_cores -le $MAXCORES ] && CORES=$arg_cores || CORES=$MAXCORES
+[[ $opt_cores ]] && [ $opt_cores -le $MAXCORES ] && CORES=$opt_cores || CORES=$MAXCORES
 
-[[ $arg_mutcores ]] && MUTCORES=$arg_mutcores
+[[ $opt_mutcores ]] && MUTCORES=$opt_mutcores
 
 [ $# -gt 0 ] && { RUNS=$1; shift; } || RUNS=1
 
 [ $# -gt 0 ] && usage
 
-arg_defer="$(echo $arg_defer|tr , ' ')"
-arg_suspendD="$(echo $arg_suspendD|tr , ' ')"
-arg_suspendX="$(echo $arg_suspendX|tr , ' ')"
+opt_defer="$(echo $opt_defer|tr , ' ')"
+opt_suspendD="$(echo $opt_suspendD|tr , ' ')"
+opt_suspendX="$(echo $opt_suspendX|tr , ' ')"
 
-case $arg_scaling in
+case $opt_scaling in
 	scaling|turbo) ;;
-	default|none)  unset arg_scaling;;
-	*)             ERROR: unknown scaling scheme: $arg_scaling;;
+	default|none)  unset opt_scaling;;
+	*)             ERROR: unknown scaling scheme: $opt_scaling;;
 esac
 
-[ "$CLIENTS" ] && [ $arg_clients -gt 0 ] && {
+[ "$CLIENTS" ] && [ $opt_clients -gt 0 ] && {
 	unset TMPCLIENTS
 	cnt=1
 	for m in $(echo $CLIENTS|tr , ' '); do
-		[ $cnt -ge $arg_clients ] && break
+		[ $cnt -ge $opt_clients ] && break
 		[ $cnt -eq 1 ] && TMPCLIENTS=$m || TMPCLIENTS+=" $m"
 		((cnt+=1))
 	done
-	[ $cnt -lt $arg_clients ] && echo WARNING: Only $cnt clients available.
+	[ $cnt -lt $opt_clients ] && echo WARNING: Only $cnt clients available.
 	CLIENTS="$TMPCLIENTS"
 }
 
 # print summary
 echo "server: $SERVER; driver: $DRIVER; clients: $CLIENTS"
 echo "tests: $TESTCASES; rates: $QPS; runs: $RUNS"
-echo "defer/gro: $arg_defer; suspendD/gro: $arg_suspendD; suspendX/gro: $arg_suspendX"
-echo "cores: $CORES; ht: $opt_ht; conns: $arg_conns; mutcores: $MUTCORES"
+echo "defer/gro: $opt_defer; suspendD/gro: $opt_suspendD; suspendX/gro: $opt_suspendX"
+echo "cores: $CORES; ht: $opt_ht; conns: $opt_conns; mutcores: $MUTCORES"
 
 [ -z "$CLIENTS" ] && allclients="$DRIVER" || allclients="$DRIVER,$CLIENTS"
 
@@ -178,29 +178,29 @@ trap "exit 1" SIGHUP SIGINT SIGQUIT SIGTERM
 [ "$RUNS" = "clean" ] && exit 0 # exit trap cleans up
 echo "cleaning up"; cleanup
 
-ssh $SERVER ./setup.sh $arg_scaling
+ssh $SERVER ./setup.sh $opt_scaling
 ssh $SERVER ./setup.sh -c $BASECORE-$(($BASECORE + $MAXCORES - 1))
 ssh $SERVER ./irq.sh $IFACE clean
 
-time3=$(expr $arg_time / 3)
-time4=$(expr $arg_time / 4)
-time5=$(expr $arg_time / 5)
-Time2=$(expr $arg_time \* 2)s
+time3=$(expr $opt_time / 3)
+time4=$(expr $opt_time / 4)
+time5=$(expr $opt_time / 5)
+Time2=$(expr $opt_time \* 2)s
 
 # loop over test cases
 for ((run=0;run<$RUNS;run++)); do
 [ -f runs ] && [ $run -ge $(cat runs) ] && exit 0
 for qps in $QPS; do
 for tc in $TESTCASES; do
-	conns=$arg_conns; cpus=$CORES
+	conns=$opt_conns; cpus=$CORES
 	case "$tc" in # testcases case_start
 		baseD)    CL=d; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
 		baseX)    CL=x; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
-		defer)    CL=x; HTSPLIT=true;  GROTO="$arg_defer";    DEFCNT=100; IRQTO=0;   MEMVAR="";;
+		defer)    CL=x; HTSPLIT=true;  GROTO="$opt_defer";    DEFCNT=100; IRQTO=0;   MEMVAR="";;
 		napibusy) CL=x; HTSPLIT=false; GROTO=200;             DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
 		fullbusy) CL=x; HTSPLIT=false; GROTO=5000;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
-		suspendD) CL=x; HTSPLIT=false; GROTO="$arg_suspendD"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
-		suspendX) CL=x; HTSPLIT=false; GROTO="$arg_suspendX"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		suspendD) CL=x; HTSPLIT=false; GROTO="$opt_suspendD"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
+		suspendX) CL=x; HTSPLIT=false; GROTO="$opt_suspendX"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		*) echo UNKNOWN TEST CASE $tc; continue;;
 	esac          # testcases esac_end
 	$opt_ht && {
@@ -228,8 +228,8 @@ for tc in $TESTCASES; do
 		allcpuset=$runcpuset
 		irqs=$cpus
 	}
-	MEMSPEC="-t $cpus -N $cpus $arg_pin -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
-	MUTSPEC="-c $conns -q $qps -d $arg_depth -u 0.03 $arg_skip"
+	MEMSPEC="-t $cpus -N $cpus $opt_pin -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
+	MUTSPEC="-c $conns -q $qps -d $opt_depth -u 0.03 $opt_skip"
 	eval COALESCING=\$COALESCE$CL
 	irqval=$(($IRQTO*1000000))
 	for gro in $GROTO; do
@@ -244,7 +244,7 @@ for tc in $TESTCASES; do
 		groval=$(($gro*1000))
 		ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $groval $DEFCNT $irqval show > setup-$file.out
 		printf "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC\n\n" > memcached-$file.out
-		printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time\n\n" >> memcached-$file.out
+		printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $opt_time\n\n" >> memcached-$file.out
 		printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC" >> memcached-$file.out
 		sleep 1
 		check_port 11211 $SERVER || echo "SERVER FAILED" | tee -a memcached-$file.out
@@ -263,7 +263,7 @@ for tc in $TESTCASES; do
 		$TRACING && bpftrace_start
 		$TRACING && polltrace_start
 		irqcount_start
-		printf "RUN\n"; timeout $Time2 ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $arg_time" | tee mutilate-$file.out # experiment
+		printf "RUN\n"; timeout $Time2 ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $opt_time" | tee mutilate-$file.out # experiment
 		irqcount_stop
 		$TRACING && polltrace_stop
 		$TRACING && bpftrace_stop
