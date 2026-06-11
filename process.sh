@@ -10,6 +10,8 @@ function usage() {
 [ $# -lt 1 ] && usage
 
 declare -rA perf_labels=(["cycles"]="cpq"  ["instructions"]="ipq"
+ ["cycles:u"]="ucpq"  ["instructions:u"]="uipq"
+ ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
  ["mem_uops_retired.all_loads"]="ldpq"
  ["mem_uops_retired.all_stores"]="stpq"
  ["mem_inst_retired.all_loads"]="ldpq"
@@ -49,7 +51,10 @@ QPS=$(ls *.out|cut -f2 -d-|sort -n|uniq)
 echo $QPS|grep -q "^0 " && QPS="$(echo $QPS|cut -f2- -d' ') 0"
 
 ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|sort|uniq) || unset pcounters
+echo $pcounters
 [[ $pcounters == *"cycles"* ]] && [[ $pcounters == *"instructions"* ]] && perf_ipc=true || perf_ipc=false
+[[ $pcounters == *"cycles:u"* ]] && [[ $pcounters == *"instructions:u"* ]] && perf_uipc=true || perf_uipc=false
+[[ $pcounters == *"cycles:k"* ]] && [[ $pcounters == *"instructions:k"* ]] && perf_kipc=true || perf_kipc=false
 [[ $pcounters == *"_retired.all_loads"* ]] && perf_loads=true || perf_loads=false
 
 function getnumber() {
@@ -83,6 +88,8 @@ function print_headers {
 	[ -z "$pcounters" ] || for c in $pcounters; do
 		printf "%8s" ${perf_labels["$c"]}
 		$perf_ipc && [[ $c == "instructions" ]] && printf "%8s" ipc
+		$perf_uipc && [[ $c == "instructions:u" ]] && printf "%8s" uipc
+		$perf_kipc && [[ $c == "instructions:k" ]] && printf "%8s" kipc
 	done
 	$perf_loads && for ((i=0;i<${#memet[@]};i+=1)); do
 		printf "%6s" et$((i+1))
@@ -102,6 +109,14 @@ function print_perf_perq {
 		$perf_ipc && case $c in
 			cycles) cycles=$val;;
 			instructions) [ "$cycles" != "X" ] && echo $cycles $val|awk '{if ($1 > 0) printf "%8.2f", $2 / $1; else printf "%8s", X}' || printf "%8s" X;;
+		esac
+		$perf_uipc && case $c in
+			cycles:u) cyclesu=$val;;
+			instructions:u) [ "$cyclesu" != "X" ] && echo $cyclesu $val|awk '{if ($1 > 0) printf "%8.2f", $2 / $1; else printf "%8s", X}' || printf "%8s" X;;
+		esac
+		$perf_kipc && case $c in
+			cycles:k) cyclesk=$val;;
+			instructions:k) [ "$cyclesk" != "X" ] && echo $cyclesk $val|awk '{if ($1 > 0) printf "%8.2f", $2 / $1; else printf "%8s", X}' || printf "%8s" X;;
 		esac
 		$perf_loads && case $c in
 			mem_uops_retired.all_loads) loadcount=$val;;

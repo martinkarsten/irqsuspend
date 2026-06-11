@@ -26,6 +26,7 @@ case $SERVER in
 	atlas109)
 		IFACE=ens3np0; SERVER_IP=192.168.199.119; DRIVER=atlas110; CLIENTS=atlas111,atlas112
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=16; MUTCORES=16; QPS="300000 600000 900000"
+		QPS1="40000 80000 120000"
 		add_opt_events="mem_inst_retired.all_loads,mem_inst_retired.all_stores"
 		;;
 	red01)
@@ -39,6 +40,7 @@ case $SERVER in
 	tilly01)
 		IFACE=ens2f0np0; SERVER_IP=192.168.199.1; DRIVER=tilly02; CLIENTS=tilly03,tilly04,tilly05,tilly06,tilly07,tilly08
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=16; MUTCORES=16; QPS="200000 400000 600000"
+		QPS1="25000 50000 75000"
 		add_opt_events="mem_uops_retired.all_loads,mem_uops_retired.all_stores"
 		;;
 	tilly01vm)
@@ -57,6 +59,7 @@ case $SERVER in
 	husky10)
 		IFACE=enp2s0f0np0; SERVER_IP=192.168.195.30; DRIVER=husky00; CLIENTS=husky02,husky04,husky06,husky07,husky09
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=0; MUTCORES=16; QPS="200000 400000 600000"
+		QPS1="20000 40000 60000"
 		add_opt_events="mem_uops_retired.all_loads,mem_uops_retired.all_stores"
 		;;
 	*)

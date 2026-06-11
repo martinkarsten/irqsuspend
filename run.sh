@@ -10,15 +10,15 @@ function usage() {
   echo "-H <host>          build kernel on host <host>"
   echo "-c num             number of server cpus"
   echo "-C num             number of client machines"
-  echo "-P                 disable thread pinning"
   echo "-d num             mutilate pipeline depth"
-  echo "-F mode            CPU frequency scaling: default/none, scaling, turbo"
-  echo "-h                 use hyperthreading mode"
   echo "-m num             number of mutilate threads per client"
   echo "-n num             connections per mutilate thread"
+  echo "-s                 set skip flag (-S) in mutilate"
+  echo "-P                 disable thread pinning"
+  echo "-F mode            CPU frequency scaling: default/none, scaling, turbo"
+  echo "-h                 use hyperthreading mode"
   echo "-p ev1,ev2,...     perf event set"
   echo "-q qps1,qps2,...   offered load rates"
-  echo "-s                 set skip flag (-S) in mutilate"
   echo "-t test1,test2,... test cases"
   echo "-D t1,t2,t3,...    gro-timeouts (in usec) for defer experiment"
   echo "-S t1,t2,t3,...    gro-timeouts (in usec) for suspendD experiment"
@@ -38,46 +38,47 @@ function usage() {
 
 # command-line options: runs, qps, test cases
 unset opt_build
-unset opt_buildhost
 unset opt_cores
 opt_clients=0
-opt_pin="-Q"
-opt_scaling="none"
 opt_depth=1
+opt_defer=20,200
+opt_scaling="none"
 opt_ht=false
+unset opt_buildhost
 unset opt_mutcores
 opt_conns=24
 opt_events="cycles,instructions"
+#opt_events="cycles:u,cycles:k,instructions:u,instructions:k"
 add_events=true
 unset add_opt_events
+opt_pin="-Q"
 unset opt_qps
 unset opt_skip
-TESTCASES=$(show_cases testcases $0)
-opt_defer=20,200
 opt_suspendD=20,200
-opt_suspendX=0,10
+opt_testcases=$(show_cases testcases $0)
 opt_time=30
-while getopts "bBH:c:C:d:F:hm:n:p:Pq:st:D:S:X:T:" option; do
+opt_suspendX=0,10
+while getopts "bBc:C:d:D:F:H:hm:n:p:Pq:sS:t:T:X:" option; do
 case $option in
 	b) opt_build="-bi";;
 	B) opt_build="-biD";;
-	H) opt_buildhost=${OPTARG};;
 	c) opt_cores=${OPTARG};;
 	C) opt_clients=${OPTARG};;
-	P) unset opt_pin;;
 	d) opt_depth=${OPTARG};;
+	D) opt_defer=${OPTARG};;
 	F) opt_scaling=${OPTARG};;
 	h) opt_ht=true;;
+	H) opt_buildhost=${OPTARG};;
 	m) opt_mutcores=${OPTARG};;
 	n) opt_conns=${OPTARG};;
 	p) opt_events=${OPTARG}; add_events=false;;
+	P) unset opt_pin;;
 	q) opt_qps=$(echo ${OPTARG}|tr , ' ');;
 	s) opt_skip=" -S";;
-	t) TESTCASES=$(echo ${OPTARG}|tr , ' ');;
-	D) opt_defer=${OPTARG};;
 	S) opt_suspendD=${OPTARG};;
-	X) opt_suspendX=${OPTARG};;
+	t) opt_testcases=$(echo ${OPTARG}|tr , ' ');;
 	T) opt_time=${OPTARG};;
+	X) opt_suspendX=${OPTARG};;
 	*) usage;;
 esac; done
 shift $(($OPTIND - 1))
@@ -93,15 +94,16 @@ esac
 [ -f $hostfile ] && source $hostfile || ERROR cannot find $hostfile
 shift
 
-
 $add_events && [ ! -z "$add_opt_events" ] && opt_events+=",$add_opt_events"
 
 # process options and arguments
 $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER
 
-[[ $opt_qps ]] && QPS=$opt_qps || QPS="0 $QPS"
-
 [[ $opt_cores ]] && [ $opt_cores -le $MAXCORES ] && CORES=$opt_cores || CORES=$MAXCORES
+
+[[ $opt_qps ]] && QPS=$opt_qps || {
+	[ $CORES -gt 1 -o -z "$QPS1" ] && QPS="0 $QPS" || QPS="0 $QPS1"
+}
 
 [[ $opt_mutcores ]] && MUTCORES=$opt_mutcores
 
@@ -133,7 +135,7 @@ esac
 
 # print summary
 echo "server: $SERVER; driver: $DRIVER; clients: $CLIENTS"
-echo "tests: $TESTCASES; rates: $QPS; runs: $RUNS"
+echo "tests: $opt_testcases; rates: $QPS; runs: $RUNS"
 echo "defer/gro: $opt_defer; suspendD/gro: $opt_suspendD; suspendX/gro: $opt_suspendX"
 echo "cores: $CORES; ht: $opt_ht; conns: $opt_conns; mutcores: $MUTCORES"
 
@@ -185,20 +187,21 @@ ssh $SERVER ./irq.sh $IFACE clean
 time3=$(expr $opt_time / 3)
 time4=$(expr $opt_time / 4)
 time5=$(expr $opt_time / 5)
+time6=$(expr $opt_time / 6)
 Time2=$(expr $opt_time \* 2)s
 
 # loop over test cases
 for ((run=0;run<$RUNS;run++)); do
 [ -f runs ] && [ $run -ge $(cat runs) ] && exit 0
 for qps in $QPS; do
-for tc in $TESTCASES; do
+for tc in $opt_testcases; do
 	conns=$opt_conns; cpus=$CORES
 	case "$tc" in # testcases case_start
 		baseD)    CL=d; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
 		baseX)    CL=x; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
 		defer)    CL=x; HTSPLIT=true;  GROTO="$opt_defer";    DEFCNT=100; IRQTO=0;   MEMVAR="";;
-		napibusy) CL=x; HTSPLIT=false; GROTO=200;             DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
 		fullbusy) CL=x; HTSPLIT=false; GROTO=5000;            DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=1000 _MP_Budget=64 _MP_Prefer=1"; MEMSPEC+=" -y";;
+		napibusy) CL=x; HTSPLIT=false; GROTO=200;             DEFCNT=100; IRQTO=0;   MEMVAR="_MP_Usecs=64   _MP_Budget=64 _MP_Prefer=1";;
 		suspendD) CL=x; HTSPLIT=false; GROTO="$opt_suspendD"; DEFCNT=100; IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		suspendX) CL=x; HTSPLIT=false; GROTO="$opt_suspendX"; DEFCNT=1;   IRQTO=100; MEMVAR="_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1";;
 		*) echo UNKNOWN TEST CASE $tc; continue;;
@@ -257,7 +260,7 @@ for tc in $TESTCASES; do
 		printf "LOAD "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE $MUTARGS --loadonly" || echo "LOAD FAILED" >> memcached-$file.out
 		printf "WARM "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t 5" >/dev/null 2>&1 || echo "WARMUP FAILED" >> memcached-$file.out
 		# ssh $SERVER "sudo sh -c \"echo $file > /dev/kmsg\""
-		$TRACING && perf_start $OTHER $opt_events $time3 $time3 0 0
+		$TRACING && perf_start $OTHER $time3 $time3 0 0 0
 		$TRACING && sartrace_run $OTHER $time3 $time3
 		tcpcount_start
 		$TRACING && bpftrace_start
@@ -274,7 +277,7 @@ for tc in $TESTCASES; do
 		sleep 1
 		kill -9 $(jobs -p) 2>/dev/null
 		ssh $SERVER killall -q -9 memcached 2>/dev/null
-		$TRACING && perf_stop 0 0
+		$TRACING && perf_stop 0 0 0
 		# ssh $SERVER "sudo dmesg -T|tail -5" > dmesg-$file.out
 	done
 done; done; done
