@@ -36,31 +36,36 @@ function check_port() {
 }
 
 # $1: cpu set
-# $2: event set
-# $3: sleep before profiling
-# $4: event profiling
-# $5: memory profiling
+# $2: initial sleep
+# $3: event profiling
+# $4: memory profiling
+# $5: full recording
 # $6: flamegraph
 function perf_start() {
-	ssh -f $SERVER "sleep $3; \
-		[ $4 -gt 0 ] && taskset -c $1 $PERF stat -C $allcpuset -e $2 --no-big-num -- sleep $4 2>&1; \
-		[ $5 -gt 0 ] && taskset -c $1 $PERF mem record -C $allcpuset -F max -o perf.mem.data --ldlat 0 -- sleep $5 2>/dev/null; \
-		[ $6 -gt 0 ] && taskset -c $1 $PERF record  -g -C $allcpuset -F max -o perf.fg.data -- sleep $6 2>/dev/null" > perf-$file.out
+	ssh -f $SERVER "sleep $2; \
+		[ $3 -gt 0 ] && taskset -c $1 $PERF stat       -C $allcpuset -e $opt_events --no-big-num        -- sleep $3 2>&1; \
+		[ $4 -gt 0 ] && taskset -c $1 $PERF mem record -C $allcpuset -F max -o perf.mem.data --ldlat 0  -- sleep $4 2>/dev/null; \
+		[ $5 -gt 0 ] && taskset -c $1 $PERF record     -C $allcpuset -F max -o perf.profile.data        -- sleep $5 2>/dev/null; \
+		[ $6 -gt 0 ] && taskset -c $1 $PERF record -g  -C $allcpuset -F max -o perf.flamegraph.data     -- sleep $6 2>/dev/null" > perf-$file.out
 }
 
-# $1: stop perf memory profiling
-# $2: flamegraph
+# $1: memory profiling
+# $2: full recording
+# $3: flamegraph
 function perf_stop() {
 	[ $1 -gt 0 ] && {
-		# need ssh -t here, otherwise 'perf mem report' does not support --stdio / --sort options
-		ssh -t $SERVER "timeout 15 $PERF mem report --sort=mem --stdio --stdio-color never -i perf.mem.data" > perfmem-$file.out
+		ssh $SERVER "timeout 15 $PERF mem report --sort=mem -i perf.mem.data" > perfmem-$file.out
 		ssh $SERVER "rm -f perf.mem.data"
 	}
 	[ $2 -gt 0 ] && {
+		ssh $SERVER "timeout 15 $PERF report -i perf.profile.data" > profile-$file.out
+		ssh $SERVER "rm -f perf.profile.data"
+	}
+	[ $3 -gt 0 ] && {
 		# need ssh -t here, otherwise 'perf script' assumes that stdin is a file and won't run
-		ssh -t $SERVER "$PERF script -i perf.fg.data >out.perf && $FGDIR/stackcollapse-perf.pl out.perf >out.folded && $FGDIR/flamegraph.pl out.folded >flamegraph.svg"
+		ssh -t $SERVER "$PERF script -i perf.flamegraph.data >out.perf && $FGDIR/stackcollapse-perf.pl out.perf >out.folded && $FGDIR/flamegraph.pl out.folded >flamegraph.svg"
 		scp $SERVER:flamegraph.svg flamegraph-$file.svg
-		ssh $SERVER "rm -f perf.fg.data out.perf out.folded flamegraph.svg"
+		ssh $SERVER "rm -f perf.flamegraph.data out.perf out.folded flamegraph.svg"
 	}
 }
 
