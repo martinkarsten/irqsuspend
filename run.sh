@@ -15,9 +15,9 @@ function usage() {
   echo "-n num             connections per mutilate thread"
   echo "-s                 set skip flag (-S) in mutilate"
   echo "-P                 disable thread pinning"
+  echo "-e <spec>          perf event set: 'ins', 'mem', 'power', or ev1,ev2,..."
   echo "-F mode            CPU frequency scaling: default/none, scaling, turbo"
   echo "-h                 use hyperthreading mode"
-  echo "-p ev1,ev2,...     perf event set"
   echo "-q qps1,qps2,...   offered load rates"
   echo "-t test1,test2,... test cases"
   echo "-D t1,t2,t3,...    gro-timeouts (in usec) for defer experiment"
@@ -47,10 +47,7 @@ opt_ht=false
 unset opt_buildhost
 unset opt_mutcores
 opt_conns=24
-opt_events="cycles,instructions"
-#opt_events="cycles:u,cycles:k,instructions:u,instructions:k"
-add_events=true
-unset add_opt_events
+unset arg_events
 opt_pin="-Q"
 unset opt_qps
 unset opt_skip
@@ -58,7 +55,7 @@ opt_suspendD=20,200
 opt_testcases=$(show_cases testcases $0)
 opt_time=30
 opt_suspendX=0,10
-while getopts "bBc:C:d:D:F:H:hm:n:p:Pq:sS:t:T:X:" option; do
+while getopts "bBc:C:d:D:e:F:H:hm:n:Pq:sS:t:T:X:" option; do
 case $option in
 	b) opt_build="-bi";;
 	B) opt_build="-biD";;
@@ -66,12 +63,12 @@ case $option in
 	C) opt_clients=${OPTARG};;
 	d) opt_depth=${OPTARG};;
 	D) opt_defer=${OPTARG};;
+	e) arg_events=${OPTARG};;
 	F) opt_scaling=${OPTARG};;
 	h) opt_ht=true;;
 	H) opt_buildhost=${OPTARG};;
 	m) opt_mutcores=${OPTARG};;
 	n) opt_conns=${OPTARG};;
-	p) opt_events=${OPTARG}; add_events=false;;
 	P) unset opt_pin;;
 	q) opt_qps=$(echo ${OPTARG}|tr , ' ');;
 	s) opt_skip=" -S";;
@@ -91,10 +88,18 @@ atlas109|red01|red01vm|small|tilly01|tilly01vm|tilly02|node10|husky10)
 *)
 	hostfile=$(dirname $0)/hostspec.$1.sh;;
 esac
+unset mem_events
+unset power_events
 [ -f $hostfile ] && source $hostfile || ERROR cannot find $hostfile
 shift
 
-$add_events && [ ! -z "$add_opt_events" ] && opt_events+=",$add_opt_events"
+case $arg_events in
+  "")    opt_events="cycles,instructions";;
+  ins)   opt_events="cycles:u,cycles:k,instructions:u,instructions:k";;
+  mem)   opt_events="cycles,instructions$mem_events";;
+  power) opt_events="cycles,instructions$power_events";;
+  *)     opt_events="$arg_events";;
+esac
 
 # process options and arguments
 $opt_ht && [ $HTBASE -eq 0 ] && ERROR no hyperthreading on $SERVER

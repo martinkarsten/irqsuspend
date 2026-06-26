@@ -12,6 +12,9 @@ function usage() {
 declare -rA perf_labels=(["cycles"]="cpq"  ["instructions"]="ipq"
  ["cycles:u"]="ucpq"  ["instructions:u"]="uipq"
  ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
+ ["energy-cores"]="c-ujpq" ["energy-ram"]="m-ujpq" ["energy-pkg"]="p-ujpq"
+ ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
+ ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
  ["mem_uops_retired.all_loads"]="ldpq"
  ["mem_uops_retired.all_stores"]="stpq"
  ["mem_inst_retired.all_loads"]="ldpq"
@@ -50,7 +53,7 @@ QPS=$(ls *.out|cut -f2 -d-|sort -n|uniq)
 # move 0 (max) to the end
 echo $QPS|grep -q "^0 " && QPS="$(echo $QPS|cut -f2- -d' ') 0"
 
-ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|sort|uniq) || unset pcounters
+ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed 's/Joules//'|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|sort|uniq) || unset pcounters
 echo $pcounters
 [[ $pcounters == *"cycles"* ]] && [[ $pcounters == *"instructions"* ]] && perf_ipc=true || perf_ipc=false
 [[ $pcounters == *"cycles:u"* ]] && [[ $pcounters == *"instructions:u"* ]] && perf_uipc=true || perf_uipc=false
@@ -103,9 +106,13 @@ function print_perf_perq {
 		val=X
 		ls perf-$q-$t-*.out >/dev/null 2>&1 && val=$(for f in perf-$q-$t-*.out; do
 			tim=$(grep -F elapsed $f|awk '{print $1}')
-			grep -F $c $f|awk -v tim=$tim -v wrk=$wrk '{if (tim * wrk > 0) printf "%f", $1 / (tim * wrk); else printf X}'
+			case $c in
+				energy-pkg|energy-ram|energy-cores) factor=1000000;;
+				*) factor=1;;
+			esac
+			grep -F $c $f|awk -v tim=$tim -v wrk=$wrk -vfactor=$factor '{if (tim * wrk > 0) printf "%f", ($1 * factor) / (tim * wrk); else printf X}'
 		done|$(dirname $0)/avg.sh 1|cut -f2 -d' ')
-		echo $val | awk '{if ($1 < 100) {printf "%8.2f", $1} else {printf "%8.0f", $1} }'
+		echo $val | awk '{if ($1 < 1000) {printf "%8.2f", $1} else {printf "%8.0f", $1} }'
 		$perf_ipc && case $c in
 			cycles) cycles=$val;;
 			instructions) [ "$cycles" != "X" ] && echo $cycles $val|awk '{if ($1 > 0) printf "%8.2f", $2 / $1; else printf "%8s", X}' || printf "%8s" X;;

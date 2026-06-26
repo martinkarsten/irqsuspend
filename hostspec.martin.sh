@@ -27,7 +27,8 @@ case $SERVER in
 		IFACE=ens3np0; SERVER_IP=192.168.199.119; DRIVER=atlas110; CLIENTS=atlas111,atlas112
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=16; MUTCORES=16; QPS="300000 600000 900000"
 		QPS1="40000 80000 120000"
-		add_opt_events="mem_inst_retired.all_loads,mem_inst_retired.all_stores"
+		mem_events=",mem_inst_retired.all_loads,mem_inst_retired.all_stores"
+		power_events=",energy-pkg,energy-ram"
 		;;
 	red01)
 		IFACE=enp130s0; SERVER_IP=10.10.0.1; DRIVER=red02; CLIENTS=red03,red04,red05,red06,red08,red09
@@ -41,7 +42,8 @@ case $SERVER in
 		IFACE=ens2f0np0; SERVER_IP=192.168.199.1; DRIVER=tilly02; CLIENTS=tilly03,tilly04,tilly05,tilly06,tilly07,tilly08
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=16; MUTCORES=16; QPS="200000 400000 600000"
 		QPS1="25000 50000 75000"
-		add_opt_events="mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+		mem_events=",mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+		power_events=",energy-cores"
 		;;
 	tilly01vm)
 		IFACE=enp7s0; SERVER_IP=192.168.199.9; DRIVER=tilly02; CLIENTS=tilly03,tilly04,tilly05,tilly06,tilly07,tilly08
@@ -50,7 +52,8 @@ case $SERVER in
 	tilly02)
 		IFACE=ens2np0; SERVER_IP=192.168.199.2; DRIVER=tilly01; CLIENTS=tilly03,tilly04,tilly05,tilly06,tilly07,tilly08
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=16; MUTCORES=16; QPS="200000 400000 600000"
-		add_opt_events="mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+		mem_events=",mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+		power_events=",energy-cores"
 		;;
 	node10)
 		IFACE=ens1np0; SERVER_IP=192.168.126.110; DRIVER=node01; CLIENTS=node03,node04,node05,node06,node07,node08
@@ -60,7 +63,8 @@ case $SERVER in
 		IFACE=enp2s0f0np0; SERVER_IP=192.168.195.30; DRIVER=husky00; CLIENTS=husky02,husky04,husky06,husky07,husky09
 		BASECORE=0; MAXCORES=8; OTHER="8-15"; HTBASE=0; MUTCORES=16; QPS="200000 400000 600000"
 		QPS1="20000 40000 60000"
-		add_opt_events="mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+		mem_events=",mem_uops_retired.all_loads,mem_uops_retired.all_stores"
+		power_events=",energy-pkg,energy-ram"
 		;;
 	*)
 		echo unknown server $SERVER; exit 1;;
