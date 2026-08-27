@@ -35,18 +35,22 @@ function check_port() {
 	timeout 30s pdsh -w $* "while ! $SOCAT /dev/null TCP:localhost:$port 2>/dev/null; do sleep 1; done"
 }
 
+
 # $1: cpu set
 # $2: initial sleep
 # $3: event profiling
 # $4: memory profiling
 # $5: full recording
 # $6: flamegraph
+# Note: perf stat could use --delay and --timeout options, but perf record needs sleep command anyway
 function perf_start() {
 	ssh -f $SERVER "sleep $2; \
 		[ $3 -gt 0 ] && taskset -c $1 $PERF stat       -C $allcpuset -e $opt_events --no-big-num        -- sleep $3 2>&1; \
 		[ $4 -gt 0 ] && taskset -c $1 $PERF mem record -C $allcpuset -F max -o perf.mem.data --ldlat 0  -- sleep $4 2>/dev/null; \
 		[ $5 -gt 0 ] && taskset -c $1 $PERF record     -C $allcpuset -F max -o perf.profile.data        -- sleep $5 2>/dev/null; \
-		[ $6 -gt 0 ] && taskset -c $1 $PERF record -g  -C $allcpuset -F max -o perf.flamegraph.data     -- sleep $6 2>/dev/null" > perf-$file.out
+		[ $6 -gt 0 ] && taskset -c $1 $PERF record -g  -C $allcpuset -F max -o perf.flamegraph.data     -- sleep $6 2>/dev/null" > $opt_odir/perf-$file.out
+	[ "$arg_events" = "power" ] && [ ! -z "$WATTSUP" ] && ssh -f $SERVER "sleep $2; \
+		[ $3 -gt 0 ] && taskset -c $1 $WATTSUP -c $3" > $opt_odir/watts-$file.out
 }
 
 # $1: memory profiling
@@ -54,11 +58,11 @@ function perf_start() {
 # $3: flamegraph
 function perf_stop() {
 	[ $1 -gt 0 ] && {
-		ssh $SERVER "timeout 15 $PERF mem report --sort=mem -i perf.mem.data" > perfmem-$file.out
+		ssh $SERVER "timeout 15 $PERF mem report --sort=mem -i perf.mem.data" > $opt_odir/perfmem-$file.out
 		ssh $SERVER "rm -f perf.mem.data"
 	}
 	[ $2 -gt 0 ] && {
-		ssh $SERVER "timeout 15 $PERF report -i perf.profile.data" > profile-$file.out
+		ssh $SERVER "timeout 15 $PERF report -i perf.profile.data" > $opt_odir/profile-$file.out
 		ssh $SERVER "rm -f perf.profile.data"
 	}
 	[ $3 -gt 0 ] && {
@@ -70,7 +74,7 @@ function perf_stop() {
 }
 
 function sartrace_run() {
-	ssh -f $SERVER "sleep $2; taskset -c $1 $SAR -P $allcpuset -u ALL 1 $3" > $SAR-$file.out
+	ssh -f $SERVER "sleep $2; taskset -c $1 $SAR -P $allcpuset -u ALL 1 $3" > $opt_odir/$SAR-$file.out
 }
 
 function tcpcount_start() {
@@ -78,12 +82,12 @@ function tcpcount_start() {
 }
 
 function tcpcount_stop() {
-	pdsh -w $DRIVER,$CLIENTS ./tcp.sh | sort > tcp-$file.out
+	pdsh -w $DRIVER,$CLIENTS ./tcp.sh | sort > $opt_odir/tcp-$file.out
 }
 
 function bpftrace_start() {
-	ssh -f $SERVER "sudo $BPFTRACE -q -e 'tracepoint:napi:napi_poll { @[args->work] = count(); }' | sort -g -k 2 -t[" > poll-$file.out
-#	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_debug { @[args->op,args->napi_id,args->cpu,args->data] = count(); }' | sort -g -k 2 -t[" > napi-$file.out
+	ssh -f $SERVER "sudo $BPFTRACE -q -e 'tracepoint:napi:napi_poll { @[args->work] = count(); }' | sort -g -k 2 -t[" > $opt_odir/poll-$file.out
+#	ssh -f $SERVER "sudo $BPFTRACE -e 'tracepoint:napi:napi_debug { @[args->op,args->napi_id,args->cpu,args->data] = count(); }' | sort -g -k 2 -t[" > $opt_odir/napi-$file.out
 }
 
 function bpftrace_stop() {
@@ -99,7 +103,7 @@ function polltrace_start() {
 }
 
 function polltrace_stop() {
-  ssh $SERVER cat /sys/kernel/debug/tracing/events/syscalls/sys_exit_epoll_wait/hist|grep -F mc-worker > epoll-$file.out
+  ssh $SERVER cat /sys/kernel/debug/tracing/events/syscalls/sys_exit_epoll_wait/hist|grep -F mc-worker > $opt_odir/epoll-$file.out
   ssh $SERVER sudo sh -c "'echo \!hist:key=common_pid.execname,ret > /sys/kernel/debug/tracing/events/syscalls/sys_exit_epoll_wait/trigger'"
 }
 
@@ -108,9 +112,9 @@ function irqcount_start() {
 }
 
 function irqcount_stop() {
-	ssh $SERVER ./irq.sh $IFACE count > irq-$file.out
+	ssh $SERVER ./irq.sh $IFACE count > $opt_odir/irq-$file.out
 }
 
 function memcached_stats() {
-	ssh $SERVER "(echo stats;sleep 1)|telnet localhost 11211" > stats-$file.out
+	ssh $SERVER "(echo stats;sleep 1)|telnet localhost 11211" > $opt_odir/stats-$file.out
 }

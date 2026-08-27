@@ -13,8 +13,6 @@ declare -rA perf_labels=(["cycles"]="cpq"  ["instructions"]="ipq"
  ["cycles:u"]="ucpq"  ["instructions:u"]="uipq"
  ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
  ["energy-cores"]="c-ujpq" ["energy-ram"]="m-ujpq" ["energy-pkg"]="p-ujpq"
- ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
- ["cycles:k"]="kcpq"  ["instructions:k"]="kipq"
  ["mem_uops_retired.all_loads"]="ldpq"
  ["mem_uops_retired.all_stores"]="stpq"
  ["mem_inst_retired.all_loads"]="ldpq"
@@ -53,8 +51,8 @@ QPS=$(ls *.out|cut -f2 -d-|sort -n|uniq)
 # move 0 (max) to the end
 echo $QPS|grep -q "^0 " && QPS="$(echo $QPS|cut -f2- -d' ') 0"
 
-ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed 's/Joules//'|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|sort|uniq) || unset pcounters
-echo $pcounters
+ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed 's/Joules//'|sed '/^$/d'|grep -Fv elapsed|grep -Fv Performance|awk '{print $2}'|awk '!seen[$0]++') || unset pcounters
+# echo $pcounters
 [[ $pcounters == *"cycles"* ]] && [[ $pcounters == *"instructions"* ]] && perf_ipc=true || perf_ipc=false
 [[ $pcounters == *"cycles:u"* ]] && [[ $pcounters == *"instructions:u"* ]] && perf_uipc=true || perf_uipc=false
 [[ $pcounters == *"cycles:k"* ]] && [[ $pcounters == *"instructions:k"* ]] && perf_kipc=true || perf_kipc=false
@@ -82,7 +80,7 @@ function print_cpu    { file=sar;      text=Average; getnumber 12  |awk '{printf
 function print_ppi {
 	irqs=$(file=irq; text=total; getnumber 2|awk '{print $2}')
 	[ "$irqs" = "X" ] && printf "%8s" X || {
-		file=irq; text=total; getnumber 3|awk -v irqs=$irqs '{printf "%8.0f", $2 / irqs}'
+		file=irq; text=total; getnumber 3|awk -v irqs=$irqs '{if (irqs > 0) {printf "%8.0f", $2 / irqs} else {printf "       X"} }'
 	}
 }
 
@@ -97,6 +95,7 @@ function print_headers {
 	$perf_loads && for ((i=0;i<${#memet[@]};i+=1)); do
 		printf "%6s" et$((i+1))
 	done
+	ls watts-*.out >/dev/null 2>&1 && printf "%8s" watts
 	echo
 }
 
@@ -141,6 +140,14 @@ function print_perf_perq {
 	}
 }
 
+function print_watts {
+	ls watts-$q-$t-*.out >/dev/null 2>&1 && {
+		cat watts-$q-$t-*.out | $(dirname $0)/avg.sh 1 | awk '{printf "%8.2f", $2}'
+	} || {
+		printf "%8s" X
+	}
+}
+
 case $OUTPUT in
 	table)
 		for t in $TC; do
@@ -151,7 +158,7 @@ case $OUTPUT in
 			for q in $QPS; do
 				[ $q -eq 0 ] && s=MAX || s=$(($q/1000))K
 				printf "%6s" $s
-				print_qps; print_avglat; print_95lat; print_99lat; print_cpu; print_ppi; print_perf_perq
+				print_qps; print_avglat; print_95lat; print_99lat; print_cpu; print_ppi; print_perf_perq; print_watts
 				echo
 			done; $RAW || echo
 		done;;
@@ -164,7 +171,7 @@ case $OUTPUT in
 			for t in $TC; do
 				[ $q -eq 0 ] && s=MAX || s=$(($q/1000))K
 				printf "%12s%6s" $t $s
-				print_qps; print_avglat; print_95lat; print_99lat; print_cpu; print_ppi; print_perf_perq
+				print_qps; print_avglat; print_95lat; print_99lat; print_cpu; print_ppi; print_perf_perq; print_watts
 				echo
 			done|$SORT; $RAW || echo
 		done;;

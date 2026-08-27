@@ -1,4 +1,4 @@
-MEMCACHED=work/memcached/memcached
+MEMCACHED=~/work/memcached/memcached
 MUTILATE=./mutilate
 MEMKEYS=1000000
 PERFALT=/usr/local/perf/bin/perf
@@ -8,6 +8,7 @@ TRACING=true
 COALESCEd="na na na na na na na na na na na na"
 COALESCEx="na na na na na na na na na na na na"
 SERVER=$1
+unset WATTSUP
 case $SERVER in
 	red01|red01vm) # mlx4
 		COALESCEd=" on  na 16  44 na na 16  16 na 256 na  na" # default
@@ -65,6 +66,7 @@ case $SERVER in
 		QPS1="20000 40000 60000"
 		mem_events=",mem_uops_retired.all_loads,mem_uops_retired.all_stores"
 		power_events=",energy-pkg,energy-ram"
+		WATTSUP="sudo ~/watts-up/wattsup /dev/ttyUSB0 watts"
 		;;
 	*)
 		echo unknown server $SERVER; exit 1;;

@@ -7,16 +7,16 @@ function usage() {
   echo "Options:"
   echo "-b                 build kernel first"
   echo "-B                 build kernel (with distclean) first"
-  echo "-H <host>          build kernel on host <host>"
-  echo "-c num             number of server cpus"
-  echo "-C num             number of client machines"
-  echo "-d num             mutilate pipeline depth"
-  echo "-m num             number of mutilate threads per client"
-  echo "-n num             connections per mutilate thread"
+  echo "-H <host>          build kernel on host <host> (default)"
+  echo "-c num             number of server cpus (MAXCORES)"
+  echo "-C num             number of client machines (all clients)"
+  echo "-d num             mutilate pipeline depth (1)"
+  echo "-m num             number of mutilate threads per client (MUTCORES)"
+  echo "-n num             connections per mutilate thread (24)"
   echo "-s                 set skip flag (-S) in mutilate"
   echo "-P                 disable thread pinning"
   echo "-e <spec>          perf event set: 'ins', 'mem', 'power', or ev1,ev2,..."
-  echo "-F mode            CPU frequency scaling: default/none, scaling, turbo"
+  echo "-F mode            CPU frequency scaling: none, scaling, turbo, both (none)"
   echo "-h                 use hyperthreading mode"
   echo "-q qps1,qps2,...   offered load rates"
   echo "-t test1,test2,... test cases"
@@ -24,6 +24,7 @@ function usage() {
   echo "-S t1,t2,t3,...    gro-timeouts (in usec) for suspendD experiment"
   echo "-X t1,t2,t3,...    gro-timeouts (in usec) for suspendX experiment"
   echo "-T duration        duration of each in seconds"
+  echo "-o <directory>     output directory"
   exit 0
 }
 
@@ -47,6 +48,7 @@ opt_ht=false
 unset opt_buildhost
 unset opt_mutcores
 opt_conns=24
+opt_odir=.
 unset arg_events
 opt_pin="-Q"
 unset opt_qps
@@ -55,7 +57,7 @@ opt_suspendD=20,200
 opt_testcases=$(show_cases testcases $0)
 opt_time=30
 opt_suspendX=0,10
-while getopts "bBc:C:d:D:e:F:H:hm:n:Pq:sS:t:T:X:" option; do
+while getopts "bBc:C:d:D:e:F:H:hm:n:o:Pq:sS:t:T:X:" option; do
 case $option in
 	b) opt_build="-bi";;
 	B) opt_build="-biD";;
@@ -69,6 +71,7 @@ case $option in
 	H) opt_buildhost=${OPTARG};;
 	m) opt_mutcores=${OPTARG};;
 	n) opt_conns=${OPTARG};;
+	o) opt_odir=${OPTARG};;
 	P) unset opt_pin;;
 	q) opt_qps=$(echo ${OPTARG}|tr , ' ');;
 	s) opt_skip=" -S";;
@@ -92,6 +95,8 @@ unset mem_events
 unset power_events
 [ -f $hostfile ] && source $hostfile || ERROR cannot find $hostfile
 shift
+
+[ -d $opt_odir ] || ERROR cannot write to directory $opt_odir
 
 case $arg_events in
   "")    opt_events="cycles,instructions";;
@@ -121,7 +126,7 @@ opt_suspendD="$(echo $opt_suspendD|tr , ' ')"
 opt_suspendX="$(echo $opt_suspendX|tr , ' ')"
 
 case $opt_scaling in
-	scaling|turbo) ;;
+	scaling|turbo|both) ;;
 	default|none)  unset opt_scaling;;
 	*)             ERROR: unknown scaling scheme: $opt_scaling;;
 esac
@@ -156,7 +161,7 @@ cleanup() {
 
 check_last_file() {
 	[ $file ] || return
-	[ -s mutilate-$file.out ] || rm -f *-$file.out
+	[ -s $opt_odir/mutilate-$file.out ] || rm -f $opt_odir/*-$file.out
 }
 
 # basic setup
@@ -248,22 +253,22 @@ for tc in $opt_testcases; do
 			*)        tcname=$tc;;
 		esac
 		file=$qps-$tcname-$run; echo && echo -n "***** PREPARING $file "
-		[ -f mutilate-$file.out ] && { echo "already done"; continue; }
+		[ -f $opt_odir/mutilate-$file.out ] && { echo "already done"; continue; }
 		groval=$(($gro*1000))
-		ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $groval $DEFCNT $irqval show > setup-$file.out
-		printf "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC\n\n" > memcached-$file.out
-		printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $opt_time\n\n" >> memcached-$file.out
-		printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC" >> memcached-$file.out
+		ssh $SERVER NDCLI=\"$NDCLI\" ./irq.sh -p $IFACE setq $irqs setirqN $OTHER 0 0 setirq1 $irqcpuset 0 $irqs setcoalesce $COALESCING setpoll $groval $DEFCNT $irqval show > $opt_odir/setup-$file.out
+		printf "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC\n\n" > $opt_odir/memcached-$file.out
+		printf "$MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $opt_time\n\n" >> $opt_odir/memcached-$file.out
+		printf "SERVER "; ssh -f $SERVER "$MEMVAR taskset -c $runcpuset $MEMCACHED $MEMSPEC" >> $opt_odir/memcached-$file.out
 		sleep 1
-		check_port 11211 $SERVER || echo "SERVER FAILED" | tee -a memcached-$file.out
+		check_port 11211 $SERVER || echo "SERVER FAILED" | tee -a $opt_odir/memcached-$file.out
 		[ "$CLIENTS" ] && {
 			printf "AGENTS "
 			pdsh -w $CLIENTS "ulimit -n 32768 && $MUTILATE -A -T $MUTCORES" 2>/dev/null &
 			sleep 1
-			check_port 5556 $CLIENTS || echo "AGENTS FAILED" | tee -a memcached-$file.out
+			check_port 5556 $CLIENTS || echo "AGENTS FAILED" | tee -a $opt_odir/memcached-$file.out
 		}
-		printf "LOAD "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE $MUTARGS --loadonly" || echo "LOAD FAILED" >> memcached-$file.out
-		printf "WARM "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t 5" >/dev/null 2>&1 || echo "WARMUP FAILED" >> memcached-$file.out
+		printf "LOAD "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE $MUTARGS --loadonly" || echo "LOAD FAILED" >> $opt_odir/memcached-$file.out
+		printf "WARM "; timeout 10s ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t 5" >/dev/null 2>&1 || echo "WARMUP FAILED" >> $opt_odir/memcached-$file.out
 		# ssh $SERVER "sudo sh -c \"echo $file > /dev/kmsg\""
 		$TRACING && perf_start $OTHER $time3 $time3 0 0 0
 		$TRACING && sartrace_run $OTHER $time3 $time3
@@ -271,7 +276,7 @@ for tc in $opt_testcases; do
 		$TRACING && bpftrace_start
 		$TRACING && polltrace_start
 		irqcount_start
-		printf "RUN\n"; timeout $Time2 ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $opt_time" | tee mutilate-$file.out # experiment
+		printf "RUN\n"; timeout $Time2 ssh $DRIVER "ulimit -n 32768 && $MUTILATE -T $MUTCORES $AGENTS $MUTARGS $MUTSPEC --noload -t $opt_time" | tee $opt_odir/mutilate-$file.out # experiment
 		irqcount_stop
 		$TRACING && polltrace_stop
 		$TRACING && bpftrace_stop
@@ -283,7 +288,7 @@ for tc in $opt_testcases; do
 		kill -9 $(jobs -p) 2>/dev/null
 		ssh $SERVER killall -q -9 memcached 2>/dev/null
 		$TRACING && perf_stop 0 0 0
-		# ssh $SERVER "sudo dmesg -T|tail -5" > dmesg-$file.out
+		# ssh $SERVER "sudo dmesg -T|tail -5" > $opt_odir/dmesg-$file.out
 	done
 done; done; done
 

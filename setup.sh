@@ -61,6 +61,7 @@ sudo sysctl -w net.core.somaxconn=32768
 	[ -d /sys/devices/system/cpu/intel_pstate ] && {
 		[ "$1" = "scaling" ] && minpct=1 || minpct=100
 		[ "$1" = "turbo" ] && noturbo=0 || noturbo=1
+		[ "$1" = "both" ] && { minpct=1; noturbo=0; }
 		sudo sh -c "echo  $minpct > /sys/devices/system/cpu/intel_pstate/min_perf_pct"
 		sudo sh -c "echo      100 > /sys/devices/system/cpu/intel_pstate/max_perf_pct"
 		sudo sh -c "echo $noturbo > /sys/devices/system/cpu/intel_pstate/no_turbo"
