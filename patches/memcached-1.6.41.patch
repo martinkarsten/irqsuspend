@@ -1,5 +1,5 @@
 diff --git a/memcached.c b/memcached.c
-index 1858d02..adca5a1 100644
+index d085bac..f4d2de6 100644
 --- a/memcached.c
 +++ b/memcached.c
 @@ -223,6 +223,7 @@ static void settings_init(void) {
@@ -18,7 +18,7 @@ index 1858d02..adca5a1 100644
      settings.memory_file = NULL;
  #ifdef SOCK_COOKIE_ID
      settings.sock_cookie_id = 0;
-@@ -4017,6 +4019,7 @@ static void usage(void) {
+@@ -4012,6 +4014,7 @@ static void usage(void) {
             "-M, --disable-evictions   return error on memory exhausted instead of evicting\n"
             "-c, --conn-limit=<num>    max simultaneous connections (default: %d)\n"
             "-k, --lock-memory         lock down all paged memory\n"
@@ -26,7 +26,7 @@ index 1858d02..adca5a1 100644
             "-v, --verbose             verbose (print errors/warnings while in event loop)\n"
             "-vv                       very verbose (also print client commands/responses)\n"
             "-vvv                      extremely verbose (internal state transitions)\n"
-@@ -4161,6 +4164,7 @@ static void usage(void) {
+@@ -4156,6 +4159,7 @@ static void usage(void) {
  #endif
      ssl_help();
      printf("-N, --napi_ids            number of napi ids. see doc/napi_ids.txt for more details\n");
@@ -34,7 +34,7 @@ index 1858d02..adca5a1 100644
      return;
  }
  
-@@ -4692,6 +4696,47 @@ static int _mc_meta_load_cb(const char *tag, void *ctx, void *data) {
+@@ -4687,6 +4691,47 @@ static int _mc_meta_load_cb(const char *tag, void *ctx, void *data) {
      return reuse_mmap;
  }
  
@@ -82,7 +82,7 @@ index 1858d02..adca5a1 100644
  int main (int argc, char **argv) {
      int c;
      bool lock_memory = false;
-@@ -4895,6 +4940,7 @@ int main (int argc, char **argv) {
+@@ -4890,6 +4935,7 @@ int main (int argc, char **argv) {
            "hiV" /* help, licence info, version */
            "r"   /* maximize core file limit */
            "v"   /* verbose */
@@ -90,7 +90,7 @@ index 1858d02..adca5a1 100644
            "d"   /* daemon mode */
            "l:"  /* interface to listen on */
            "u:"  /* user identity to run as */
-@@ -4917,6 +4963,7 @@ int main (int argc, char **argv) {
+@@ -4912,6 +4958,7 @@ int main (int argc, char **argv) {
            "e:"  /* mmap path for external item memory */
            "o:"  /* Extended generic options */
            "N:"  /* NAPI ID based thread selection */
@@ -98,7 +98,7 @@ index 1858d02..adca5a1 100644
            ;
  
      /* process arguments */
-@@ -4932,6 +4979,7 @@ int main (int argc, char **argv) {
+@@ -4927,6 +4974,7 @@ int main (int argc, char **argv) {
          {"disable-evictions", no_argument, 0, 'M'},
          {"conn-limit", required_argument, 0, 'c'},
          {"lock-memory", no_argument, 0, 'k'},
@@ -106,7 +106,7 @@ index 1858d02..adca5a1 100644
          {"help", no_argument, 0, 'h'},
          {"license", no_argument, 0, 'i'},
          {"version", no_argument, 0, 'V'},
-@@ -4958,6 +5006,7 @@ int main (int argc, char **argv) {
+@@ -4953,6 +5001,7 @@ int main (int argc, char **argv) {
          {"memory-file", required_argument, 0, 'e'},
          {"extended", required_argument, 0, 'o'},
          {"napi-ids", required_argument, 0, 'N'},
@@ -114,7 +114,7 @@ index 1858d02..adca5a1 100644
          {0, 0, 0, 0}
      };
      int optindex;
-@@ -5023,6 +5072,9 @@ int main (int argc, char **argv) {
+@@ -5018,6 +5067,9 @@ int main (int argc, char **argv) {
                  return 1;
              }
              break;
@@ -124,7 +124,7 @@ index 1858d02..adca5a1 100644
          case 'h':
              usage();
              exit(EXIT_SUCCESS);
-@@ -5191,6 +5243,9 @@ int main (int argc, char **argv) {
+@@ -5186,6 +5238,9 @@ int main (int argc, char **argv) {
                  return 1;
              }
              break;
@@ -134,7 +134,7 @@ index 1858d02..adca5a1 100644
          case 'o': /* It's sub-opts time! */
              subopts_orig = subopts = strdup(optarg); /* getsubopt() changes the original args */
  
-@@ -5891,6 +5946,7 @@ int main (int argc, char **argv) {
+@@ -5886,6 +5941,7 @@ int main (int argc, char **argv) {
      ev_config = event_config_new();
      event_config_set_flag(ev_config, EVENT_BASE_FLAG_NOLOCK);
      main_base = event_base_new_with_config(ev_config);
@@ -143,7 +143,7 @@ index 1858d02..adca5a1 100644
  #else
      /* Otherwise, use older API */
 diff --git a/memcached.h b/memcached.h
-index 3f536f7..77984f9 100644
+index 0042d10..108aa37 100644
 --- a/memcached.h
 +++ b/memcached.h
 @@ -471,6 +471,7 @@ struct settings {
@@ -162,7 +162,7 @@ index 3f536f7..77984f9 100644
      char *memory_file;  /* warm restart memory file path */
  #ifdef PROXY
      bool proxy_enabled;
-@@ -1075,6 +1077,8 @@ void stats_reset(void);
+@@ -1072,6 +1074,8 @@ void stats_reset(void);
  void process_stat_settings(ADD_STAT add_stats, void *c);
  void process_stats_conns(ADD_STAT add_stats, void *c);
  
@@ -172,7 +172,7 @@ index 3f536f7..77984f9 100644
  extern void setup_privilege_violations_handler(void);
  extern void drop_privileges(void);
 diff --git a/proxy_network.c b/proxy_network.c
-index f1cf1bf..77757df 100644
+index e6dca8d..c3bd607 100644
 --- a/proxy_network.c
 +++ b/proxy_network.c
 @@ -1492,6 +1492,7 @@ void proxy_init_event_thread(proxy_event_thread_t *t, proxy_ctx_t *ctx, struct e
@@ -184,7 +184,7 @@ index f1cf1bf..77757df 100644
          if (! t->base) {
              fprintf(stderr, "Can't allocate event base\n");
 diff --git a/thread.c b/thread.c
-index 9ddbefe..9d205ac 100644
+index 9ddbefe..dc0fbfa 100644
 --- a/thread.c
 +++ b/thread.c
 @@ -17,6 +17,7 @@
@@ -203,20 +203,18 @@ index 9ddbefe..9d205ac 100644
      event_config_free(ev_config);
  #else
      me->base = event_init();
-@@ -522,7 +524,11 @@ static void *worker_libevent(void *arg) {
+@@ -521,8 +523,9 @@ static void *worker_libevent(void *arg) {
+     }
  
      register_thread_initialized();
++    int ev_flags = EVLOOP_ONCE | (settings.busy ? EVLOOP_NONBLOCK : 0);
      while (!event_base_got_exit(me->base)) {
 -        event_base_loop(me->base, EVLOOP_ONCE);
-+        if (settings.busy) {
-+            if (!event_base_loop(me->base, EVLOOP_ONCE | EVLOOP_NONBLOCK)) _mm_pause();
-+        } else {
-+            event_base_loop(me->base, EVLOOP_ONCE);
-+        }
++        event_base_loop(me->base, ev_flags);
          // Run IO queues after the event loop to catch things like
          // re-submissions from proxy callbacks.
          thread_io_queue_submit(me);
-@@ -742,6 +748,21 @@ select:
+@@ -742,6 +745,21 @@ select:
      for (i = 0; i < settings.num_threads; i++) {
           thread = threads + i;
           if (last_thread_by_napi_id < i) {
