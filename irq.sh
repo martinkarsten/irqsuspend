@@ -278,6 +278,7 @@ while [ $# -gt 0 ]; do
 	show)
 		# TODO: also show IRQ routing...
 		uname -a
+		cat /proc/cmdline
 		ethtool -c $dev|while read line; do
 			echo $line|grep -E "on|off" || echo $line|grep -Fv "n/a"
 		done|grep -v $dev|grep -Ev "^$"
@@ -290,7 +291,6 @@ while [ $# -gt 0 ]; do
 #			cat /sys/class/net/$dev/irq_suspend_timeout || \
 #			echo not available
 		$PERNAPI && $NDCLI --dump napi-get --json="{\"ifindex\": $ifx}"|jq .
-		cat /proc/cmdline
 		shift;;
 	*) ERROR unknown operation $1;;
 	esac

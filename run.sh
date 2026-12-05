@@ -16,7 +16,7 @@ function usage() {
   echo "-s                 set skip flag (-S) in mutilate"
   echo "-P                 disable thread pinning"
   echo "-e <spec>          perf event set: 'ins', 'mem', 'power', or ev1,ev2,..."
-  echo "-F mode            CPU frequency scaling: none, scaling, turbo, both (none)"
+  echo "-F mode            CPU frequency scaling: power, perf, fixed (default)"
   echo "-h                 use hyperthreading mode"
   echo "-q qps1,qps2,...   offered load rates"
   echo "-t test1,test2,... test cases"
@@ -43,7 +43,7 @@ unset opt_cores
 opt_clients=0
 opt_depth=1
 opt_defer=20,200
-opt_scaling="none"
+opt_scaling="fixed"
 opt_ht=false
 unset opt_buildhost
 unset opt_mutcores
@@ -96,13 +96,14 @@ unset power_events
 [ -f $hostfile ] && source $hostfile || ERROR cannot find $hostfile
 shift
 
-[ -d $opt_odir ] || ERROR cannot write to directory $opt_odir
+[ -d $opt_odir ] || mkdir -p $opt_odir || ERROR cannot make or access directory $opt_odir
 
 case $arg_events in
   "")    opt_events="cycles,instructions";;
   ins)   opt_events="cycles:u,cycles:k,instructions:u,instructions:k";;
   mem)   opt_events="cycles,instructions$mem_events";;
   power) opt_events="cycles,instructions$power_events";;
+  upower) opt_events="cycles:u,instructions:u$power_events";;
   *)     opt_events="$arg_events";;
 esac
 
@@ -126,9 +127,8 @@ opt_suspendD="$(echo $opt_suspendD|tr , ' ')"
 opt_suspendX="$(echo $opt_suspendX|tr , ' ')"
 
 case $opt_scaling in
-	scaling|turbo|both) ;;
-	default|none)  unset opt_scaling;;
-	*)             ERROR: unknown scaling scheme: $opt_scaling;;
+	power|perf|fixed) ;;
+	*)                ERROR: unknown scaling scheme: $opt_scaling;;
 esac
 
 [ "$CLIENTS" ] && [ $opt_clients -gt 0 ] && {
@@ -206,6 +206,8 @@ for ((run=0;run<$RUNS;run++)); do
 for qps in $QPS; do
 for tc in $opt_testcases; do
 	conns=$opt_conns; cpus=$CORES
+	MEMSPEC="-t $cpus -N $cpus $opt_pin -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
+	MUTSPEC="-c $conns -q $qps -d $opt_depth -u 0.03 $opt_skip"
 	case "$tc" in # testcases case_start
 		baseD)    CL=d; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
 		baseX)    CL=x; HTSPLIT=true;  GROTO=0;               DEFCNT=0;   IRQTO=0;   MEMVAR="";;
@@ -241,8 +243,6 @@ for tc in $opt_testcases; do
 		allcpuset=$runcpuset
 		irqs=$cpus
 	}
-	MEMSPEC="-t $cpus -N $cpus $opt_pin -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler"
-	MUTSPEC="-c $conns -q $qps -d $opt_depth -u 0.03 $opt_skip"
 	eval COALESCING=\$COALESCE$CL
 	irqval=$(($IRQTO*1000000))
 	for gro in $GROTO; do

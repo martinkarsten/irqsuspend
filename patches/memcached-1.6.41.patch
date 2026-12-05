@@ -187,14 +187,6 @@ diff --git a/thread.c b/thread.c
 index 9ddbefe..dc0fbfa 100644
 --- a/thread.c
 +++ b/thread.c
-@@ -17,6 +17,7 @@
- #include <stdlib.h>
- #include <string.h>
- #include <pthread.h>
-+#include <xmmintrin.h>
- 
- #include "queue.h"
- #include "tls.h"
 @@ -423,6 +424,7 @@ static void setup_thread(LIBEVENT_THREAD *me) {
      ev_config = event_config_new();
      event_config_set_flag(ev_config, EVENT_BASE_FLAG_NOLOCK);
