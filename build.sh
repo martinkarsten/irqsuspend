@@ -82,13 +82,13 @@ $opt_build && {
 
 $opt_compile && {
 	ssh $buildhost bash <<EOF
-$opt_clean && make -C linux/net-next clean
-$opt_distclean && make -C linux/net-next distclean
-[ -f config.$target ] && cp config.$target linux/net-next/.config && echo|make -C linux/net-next oldconfig || exit 1
+$opt_clean && make -C linux/kernel clean
+$opt_distclean && make -C linux/kernel distclean
+[ -f config.$target ] && cp config.$target linux/kernel/.config && echo|make -C linux/kernel oldconfig || exit 1
 $opt_debug \
-&& sed -i -e 's/CONFIG_DEBUG_INFO_XXX;/CONFIG_DEBUG_INFO;/' linux/net-next/scripts/package/mkdebian \
-|| sed -i -e 's/CONFIG_DEBUG_INFO;/CONFIG_DEBUG_INFO_XXX;/' linux/net-next/scripts/package/mkdebian
-rm -f linux/*.deb linux/linux-upstream*; make -C linux/net-next -j \$(nproc) LOCALVERSION=-test bindeb-pkg || exit 1
+&& sed -i -e 's/CONFIG_DEBUG_INFO_XXX;/CONFIG_DEBUG_INFO;/' linux/kernel/scripts/package/mkdebian \
+|| sed -i -e 's/CONFIG_DEBUG_INFO;/CONFIG_DEBUG_INFO_XXX;/' linux/kernel/scripts/package/mkdebian
+rm -f linux/*.deb linux/linux-upstream*; make -C linux/kernel -j \$(nproc) LOCALVERSION=-test bindeb-pkg || exit 1
 EOF
 }
 
