@@ -1,0 +1,7 @@
+tilly02: sent    2676255 | retrans          0 | timeout          0 | loss rate   0.000%
+tilly03: sent    2668665 | retrans          0 | timeout          0 | loss rate   0.000%
+tilly04: sent    2661133 | retrans        197 | timeout          1 | loss rate   0.000%
+tilly05: sent    2676141 | retrans          1 | timeout          0 | loss rate   0.000%
+tilly06: sent    2679665 | retrans          2 | timeout          0 | loss rate   0.000%
+tilly07: sent    2676725 | retrans          1 | timeout          0 | loss rate   0.000%
+tilly08: sent    2682485 | retrans          0 | timeout          0 | loss rate   0.000%

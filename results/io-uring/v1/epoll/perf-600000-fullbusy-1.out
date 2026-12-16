@@ -1,0 +1,8 @@
+
+ Performance counter stats for 'CPU(s) 0-7':
+
+      207074362774      cycles                                                                
+      169091516827      instructions                                                          
+
+      10.002817547 seconds time elapsed
+

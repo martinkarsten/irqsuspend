@@ -1,0 +1,11 @@
+idx irq        fired       rxpkts       txpkts         cpus name
+  0  71          118            0            0         8-15 mlx5_async0
+  1  72           10       855540       771242            0 mlx5_comp0
+  2 129           10       801705       772931            1 mlx5_comp1
+  3 130           12       810324       763077            2 mlx5_comp2
+  4 131           10       861924       777583            3 mlx5_comp3
+  5 132           10       861756       771326            4 mlx5_comp4
+  6 133           10       827019       772016            5 mlx5_comp5
+  7 134            8       869390       766626            6 mlx5_comp6
+  8 135            9       904882       775895            7 mlx5_comp7
+total            197      6792540      6170696
