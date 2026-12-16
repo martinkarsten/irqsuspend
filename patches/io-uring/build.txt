@@ -1,0 +1,21 @@
+# this assumes that patch files are available in the user's home directory
+
+# build modified memcached
+sudo apt install autoconf
+patchdir=$HOME
+git clone --depth 1 --branch 1.6.45 https://github.com/memcached/memcached.git
+cd memcached
+cp $patchdir/ucl.h .
+cp $patchdir/syscall_macro.h .
+patch -p1 < $patchdir/memcached-1.6.45.patch
+./autogen.sh
+./configure --enable-uring
+make -j $(nproc)
+
+# build mutilate
+sudo apt install gengetopt libevent-dev libzmq3-dev scons
+git clone --depth 1 https://github.com/leverich/mutilate
+cd mutilate
+patch -p1 < $patchdir/mutilate.patch
+rm -rf .sconsign.dblite .sconf_temp
+scons --config=force

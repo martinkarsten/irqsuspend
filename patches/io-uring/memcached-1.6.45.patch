@@ -1,0 +1,735 @@
+diff --git a/README.md b/README.md
+index 580db49..be55757 100644
+--- a/README.md
++++ b/README.md
+@@ -96,6 +96,42 @@ make
+ make test
+ ```
+ 
++## UCL io_uring experiments
++
++This branch supports a pure io_uring worker (`./configure --enable-uring`)
++and a libevent worker woken by io_uring eventfd completions
++(`./configure --enable-uring-eventfd`). Both use the sibling `ucl` checkout
++and require liburing headers declaring `io_uring_napi.busy_poll_budget`
++when building the NAPI budget support.
++
++The application reads and validates these environment variables before passing
++an `io_uring_napi` struct to UCL. UCL itself does not read the environment.
++The names are shared with stock memcached and memuring:
++
++* `_MP_Usecs`: required when any NAPI variable is set; 0 through
++  10000 microseconds. Zero permits preferred IRQ suspension without a timed
++  busy-poll window, but does not guarantee zero driver polls.
++* `_MP_Prefer`: 0 or 1; defaults to 0.
++* `_MP_Budget`: 0 through 65535; omitted or 0 selects the
++  kernel default. Nonzero values require a kernel supporting this extension.
++  Kernel permission limits still apply to large budgets.
++
++With no NAPI variables, the original unregistered baseline is unchanged.
++Invalid settings and registration failures produce diagnostics and stop
++startup. Eventfd mode can register settings but does not use the io_uring
++completion-wait path for NAPI polling or our IRQ-suspension hooks.
++
++`MEMCACHED_EVENTLOOP_TIMEOUT_USEC` controls the worker wait independently of
++NAPI polling. It defaults to `infinite`; numeric values are microseconds.
++An infinite io_uring wait passes a `NULL` timeout, and an infinite libevent
++wait has no application deadline. Existing libevent timers can still wake it.
++The native worker does not need a separate busy-mode command-line option.
++
++```sh
++_MP_Usecs=1000 _MP_Prefer=1 _MP_Budget=64 \
++MEMCACHED_EVENTLOOP_TIMEOUT_USEC=1000 ./memcached
++```
++
+ ## Environment
+ 
+ Be warned that the -k (mlockall) option to memcached might be
+diff --git a/configure.ac b/configure.ac
+index 6f2ef97..8e455cb 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -133,6 +133,12 @@ AC_ARG_ENABLE(proxy-uring,
+ AC_ARG_ENABLE(proxy-tls,
+   [AS_HELP_STRING([--enable-proxy-tls], [Enable proxy io_uring code EXPERIMENTAL])])
+ 
++AC_ARG_ENABLE(uring,
++  [AS_HELP_STRING([--enable-uring], [Enable io_uring network receive, pure io_uring mode EXPERIMENTAL])])
++
++AC_ARG_ENABLE(uring-eventfd,
++  [AS_HELP_STRING([--enable-uring-eventfd], [Enable io_uring network receive, epoll+eventfd mode EXPERIMENTAL])])
++
+ AC_ARG_ENABLE(werror,
+   [AS_HELP_STRING([--enable-werror], [Enable -Werror])])
+ 
+@@ -258,6 +264,19 @@ if test "x$enable_proxy_uring" = "xyes"; then
+     CPPFLAGS="-Ivendor/liburing/src/include $CPPFLAGS"
+ fi
+ 
++if test "x$enable_uring_eventfd" = "xyes"; then
++    enable_uring=yes
++    uring_mode=3
++elif test "x$enable_uring" = "xyes"; then
++    uring_mode=1
++fi
++if test "x$enable_uring" = "xyes"; then
++    AC_DEFINE([USE_UCL],1,[Build with the ucl.h io_uring receive layer])
++    AC_DEFINE_UNQUOTED([UCL_MODE],[$uring_mode],[ucl.h event-loop mode: 1=pure io_uring, 3=epoll+eventfd])
++    CPPFLAGS="-I$srcdir/../ucl $CPPFLAGS"
++    LIBS="$LIBS -luring"
++fi
++
+ if test "x$enable_proxy_tls" = "xyes"; then
+     if test "x$enable_tls" != "xyes"; then
+         AC_MSG_ERROR([--enable-proxy-tls requires --enable-tls])
+@@ -870,7 +889,7 @@ then
+ elif test "$GCC" = "yes"
+ then
+   GCC_VERSION=`$CC -dumpversion`
+-  CFLAGS="$CFLAGS -Wall -pedantic -Wmissing-prototypes -Wmissing-declarations -Wredundant-decls"
++  CFLAGS="$CFLAGS -Wall -Wmissing-prototypes -Wmissing-declarations -Wredundant-decls"
+   if test "x$enable_asan" = "xyes"; then
+     CFLAGS="$CFLAGS -fsanitize=address"
+   fi
+diff --git a/memcached.c b/memcached.c
+index 8611661..8934928 100644
+--- a/memcached.c
++++ b/memcached.c
+@@ -46,6 +46,9 @@
+ #include <assert.h>
+ #include <sysexits.h>
+ #include <stddef.h>
++#ifdef USE_UCL
++#include <poll.h>
++#endif
+ 
+ #ifdef HAVE_GETOPT_LONG
+ #include <getopt.h>
+@@ -69,6 +72,9 @@ static int new_socket(struct addrinfo *ai);
+ static ssize_t tcp_read(conn *arg, void *buf, size_t count);
+ static ssize_t tcp_sendmsg(conn *arg, struct msghdr *msg, int flags);
+ static ssize_t tcp_write(conn *arg, void *buf, size_t count);
++#ifdef USE_UCL
++static ssize_t uring_read(conn *arg, void *buf, size_t count);
++#endif
+ 
+ enum try_read_result {
+     READ_DATA_RECEIVED,
+@@ -95,6 +101,7 @@ static void settings_init(void);
+ /* event handling, network IO */
+ static void event_handler(const evutil_socket_t fd, const short which, void *arg);
+ static void conn_close(conn *c);
++static void conn_start_close(conn *c);
+ static void conn_init(void);
+ static bool update_event(conn *c, const int new_flags);
+ static void complete_nread(conn *c);
+@@ -142,6 +149,31 @@ ssize_t tcp_write(conn *c, void *buf, size_t count) {
+     return write(c->sfd, buf, count);
+ }
+ 
++#ifdef USE_UCL
++/* Receive path backed by io_uring multishot recv (ucl.h). Mirrors read(2). */
++ssize_t uring_read(conn *c, void *buf, size_t count) {
++    assert (c != NULL);
++    return ucl_recv(&c->usk, c->sfd, buf, count, 0);
++}
++
++static void uring_conn_handler(struct ucl_socket *usk, unsigned op, int result) {
++    conn *c = usk->flow;
++    if (op == UCL_OP_POLL && result < 0) {
++        conn_start_close(c);
++        return;
++    }
++    if (op == UCL_OP_POLL)
++        conn_set_state(c, conn_mwrite);
++    drive_machine(c);
++}
++
++void conn_init_uring(conn *c) {
++    ucl_init_socket(&c->usk, c, &c->thread->uctx, uring_conn_handler);
++    ucl_init_recv(&c->usk, c->sfd);
++    ucl_submit(c->usk.ctx);
++}
++#endif
++
+ static enum transmit_result transmit(conn *c);
+ 
+ /* This reduces the latency without adding lots of extra wiring to be able to
+@@ -213,7 +245,32 @@ void stats_reset(void) {
+     item_stats_reset();
+ }
+ 
++static unsigned int settings_env_uint(const char *name, unsigned int maximum) {
++    const char *value = getenv(name);
++    if (!value) return 0;
++    char *end;
++    errno = 0;
++    unsigned long number = strtoul(value, &end, 10);
++    if (errno || value[0] < '0' || value[0] > '9' || *end || number > maximum) {
++        fprintf(stderr, "%s must be between 0 and %u\n", name, maximum);
++        exit(EXIT_FAILURE);
++    }
++    return number;
++}
++
+ static void settings_init(void) {
++    settings.napi_configured = getenv("_MP_Usecs") != NULL;
++    settings.busy_poll_usecs = settings_env_uint("_MP_Usecs", 10000);
++    settings.busy_poll_budget = settings_env_uint("_MP_Budget", 65535);
++    settings.prefer_busy_poll = settings_env_uint("_MP_Prefer", 1);
++    if (!settings.napi_configured && (getenv("_MP_Budget") || getenv("_MP_Prefer"))) {
++        fprintf(stderr, "_MP_Usecs is required when configuring NAPI polling\n");
++        exit(EXIT_FAILURE);
++    }
++    settings.eventloop_timeout_usec = -1;
++    const char *timeout = getenv("MEMCACHED_EVENTLOOP_TIMEOUT_USEC");
++    if (timeout && strcmp(timeout, "infinite"))
++        settings.eventloop_timeout_usec = settings_env_uint("MEMCACHED_EVENTLOOP_TIMEOUT_USEC", INT_MAX);
+     settings.use_cas = true;
+     settings.access = 0700;
+     settings.port = 11211;
+@@ -555,6 +612,9 @@ void conn_worker_readd(conn *c) {
+             // ran IO queue while waiting for set payload.
+         case conn_write:
+         case conn_mwrite:
++    #ifdef USE_UCL
++        case conn_wait_writable:
++    #endif
+         case conn_read:
+         case conn_parse_cmd:
+             // No-ops if we weren't in a suspended state to begin with
+@@ -735,6 +795,10 @@ conn *conn_new(const int sfd, enum conn_states init_state,
+         c->sendmsg = tcp_sendmsg;
+         c->write = tcp_write;
+         c->ssl_enabled = false;
++#ifdef USE_UCL
++        if (transport == tcp_transport)
++            c->read = uring_read;
++#endif
+     }
+ 
+     if (IS_UDP(transport)) {
+@@ -770,6 +834,12 @@ conn *conn_new(const int sfd, enum conn_states init_state,
+     event_base_set(base, &c->event);
+     c->ev_flags = event_flags;
+ 
++#ifdef USE_UCL
++    /* io_uring-driven TCP clients are not watched by libevent; the armed
++     * multishot recv drives them. The event stays initialized so any stray
++     * event_del/event_active remains a safe no-op. */
++    if (!(c->read == uring_read && init_state == conn_new_cmd))
++#endif
+     if (event_add(&c->event, 0) == -1) {
+         perror("event_add");
+         return NULL;
+@@ -889,8 +959,11 @@ static void conn_close(conn *c) {
+     if (c->ssl_enabled) {
+         ssl_conn_close(c->ssl);
+     }
+-    close(c->sfd);
++#ifdef USE_UCL
++    c->usk.ctx = NULL;
++#endif
+     c->close_reason = 0;
++    close(c->sfd);
+     pthread_mutex_lock(&conn_lock);
+     allow_new_conns = true;
+     pthread_mutex_unlock(&conn_lock);
+@@ -902,6 +975,16 @@ static void conn_close(conn *c) {
+     return;
+ }
+ 
++static void conn_start_close(conn *c) {
++#ifdef USE_UCL
++    if (c->usk.ctx != NULL) {
++        shutdown(c->sfd, SHUT_RDWR);
++        ucl_detach_socket(&c->usk);
++    }
++#endif
++    conn_close(c);
++}
++
+ // Since some connections might be off on side threads and some are managed as
+ // listeners we need to walk through them all from a central point.
+ // Must be called with all worker threads hung or in the process of closing.
+@@ -932,7 +1015,11 @@ static const char *state_text(enum conn_states state) {
+                                        "conn_watch",
+                                        "conn_io_queue",
+                                        "conn_io_resume",
+-                                       "conn_io_pending" };
++                                       "conn_io_pending",
++#ifdef USE_UCL
++                                       "conn_wait_writable",
++#endif
++    };
+     return statenames[state];
+ }
+ 
+@@ -1415,7 +1502,13 @@ static void reset_cmd_handler(conn *c) {
+         // Round-trip back through the read code instead of stopping.
+         conn_set_state(c, conn_read);
+     } else {
++#ifdef USE_UCL
++        /* io_uring recv completions re-drive reads: drain directly via conn_read. */
++        rbuf_release(c);
++        conn_set_state(c, conn_read);
++#else
+         conn_set_state(c, conn_waiting);
++#endif
+     }
+ }
+ 
+@@ -2511,6 +2604,29 @@ static bool update_event(conn *c, const int new_flags) {
+     return true;
+ }
+ 
++static bool conn_reschedule(conn *c) {
++#ifdef USE_UCL
++    if (c->usk.ctx != NULL) {
++        ucl_nop(&c->usk);
++        ucl_submit(c->usk.ctx);
++        return true;
++    }
++#endif
++    return update_event(c, EV_WRITE | EV_PERSIST);
++}
++
++static bool conn_wait_for_write(conn *c) {
++#ifdef USE_UCL
++    if (c->usk.ctx != NULL) {
++        conn_set_state(c, conn_wait_writable);
++        ucl_poll_add(&c->usk, c->sfd, POLLOUT);
++        ucl_submit(c->usk.ctx);
++        return true;
++    }
++#endif
++    return update_event(c, EV_WRITE | EV_PERSIST);
++}
++
+ /*
+  * Sets whether we are listening for new connections or not.
+  */
+@@ -2722,7 +2838,7 @@ static enum transmit_result transmit(conn *c) {
+     }
+ 
+     if (res == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+-        if (!update_event(c, EV_WRITE | EV_PERSIST)) {
++        if (!conn_wait_for_write(c)) {
+             if (settings.verbose > 0)
+                 fprintf(stderr, "Couldn't update event\n");
+             conn_set_state(c, conn_closing);
+@@ -3054,12 +3170,14 @@ static void drive_machine(conn *c) {
+ 
+         case conn_waiting:
+             rbuf_release(c);
++#ifndef USE_UCL
+             if (!update_event(c, EV_READ | EV_PERSIST)) {
+                 if (settings.verbose > 0)
+                     fprintf(stderr, "Couldn't update event\n");
+                 conn_set_state(c, conn_closing);
+                 break;
+             }
++#endif
+ 
+             conn_set_state(c, conn_read);
+             stop = true;
+@@ -3081,7 +3199,14 @@ static void drive_machine(conn *c) {
+ 
+             switch (res) {
+             case READ_NO_DATA_RECEIVED:
++#ifdef USE_UCL
++                /* buffer drained; yield to the ring until the next recv completion. */
++                rbuf_release(c);
++                stop = true;
++                conn_set_state(c, conn_new_cmd);
++#else
+                 conn_set_state(c, conn_waiting);
++#endif
+                 break;
+             case READ_DATA_RECEIVED:
+                 conn_set_state(c, conn_parse_cmd);
+@@ -3102,7 +3227,14 @@ static void drive_machine(conn *c) {
+                     // Buffered responses waiting, flush in the meantime.
+                     conn_set_state(c, conn_mwrite);
+                 } else {
++#ifdef USE_UCL
++                    /* wait for the next recv completion to bring more bytes. */
++                    rbuf_release(c);
++                    stop = true;
++                    conn_set_state(c, conn_read);
++#else
+                     conn_set_state(c, conn_waiting);
++#endif
+                 }
+             }
+ 
+@@ -3122,19 +3254,11 @@ static void drive_machine(conn *c) {
+                 pthread_mutex_lock(&c->thread->stats.mutex);
+                 c->thread->stats.conn_yields++;
+                 pthread_mutex_unlock(&c->thread->stats.mutex);
+-                if (c->rbytes > 0) {
+-                    /* We have already read in data into the input buffer,
+-                       so libevent will most likely not signal read events
+-                       on the socket (unless more data is available. As a
+-                       hack we should just put in a request to write data,
+-                       because that should be possible ;-)
+-                    */
+-                    if (!update_event(c, EV_WRITE | EV_PERSIST)) {
+-                        if (settings.verbose > 0)
+-                            fprintf(stderr, "Couldn't update event\n");
+-                        conn_set_state(c, conn_closing);
+-                        break;
+-                    }
++                if (c->rbytes > 0 && !conn_reschedule(c)) {
++                    if (settings.verbose > 0)
++                        fprintf(stderr, "Couldn't update event\n");
++                    conn_set_state(c, conn_closing);
++                    break;
+                 }
+                 stop = true;
+             }
+@@ -3195,12 +3319,14 @@ static void drive_machine(conn *c) {
+             }
+ 
+             if (res == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++#ifndef USE_UCL
+                 if (!update_event(c, EV_READ | EV_PERSIST)) {
+                     if (settings.verbose > 0)
+                         fprintf(stderr, "Couldn't update event\n");
+                     conn_set_state(c, conn_closing);
+                     break;
+                 }
++#endif
+                 stop = true;
+                 break;
+             }
+@@ -3255,12 +3381,14 @@ static void drive_machine(conn *c) {
+                 break;
+             }
+             if (res == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++#ifndef USE_UCL
+                 if (!update_event(c, EV_READ | EV_PERSIST)) {
+                     if (settings.verbose > 0)
+                         fprintf(stderr, "Couldn't update event\n");
+                     conn_set_state(c, conn_closing);
+                     break;
+                 }
++#endif
+                 stop = true;
+                 break;
+             }
+@@ -3316,12 +3444,17 @@ static void drive_machine(conn *c) {
+             }
+             break;
+ 
++#ifdef USE_UCL
++        case conn_wait_writable:
++            stop = true;
++            break;
++#endif
+         case conn_closing:
+             if (!c->resps_suspended) {
+                 if (IS_UDP(c->transport))
+                     conn_cleanup(c);
+                 else
+-                    conn_close(c);
++                    conn_start_close(c);
+             }
+             stop = true;
+             break;
+@@ -3370,7 +3503,7 @@ void event_handler(const evutil_socket_t fd, const short which, void *arg) {
+     if (fd != c->sfd) {
+         if (settings.verbose > 0)
+             fprintf(stderr, "Catastrophic: event fd doesn't match conn fd!\n");
+-        conn_close(c);
++        conn_start_close(c);
+         return;
+     }
+ 
+@@ -4034,6 +4167,11 @@ static void usage(void) {
+            "-v, --verbose             verbose (print errors/warnings while in event loop)\n"
+            "-vv                       very verbose (also print client commands/responses)\n"
+            "-vvv                      extremely verbose (internal state transitions)\n"
++#if defined(USE_UCL) && UCL_MODE == UCL_MODE_URING
++           "-y, --busy                set the io_uring worker wait timeout to 1000 us\n"
++#else
++           "-y, --busy                run workers without blocking for events\n"
++#endif
+            "-h, --help                print this help and exit\n"
+            "-i, --license             print memcached and libevent license\n"
+            "-V, --version             print version and exit\n"
+@@ -4922,6 +5060,7 @@ int main (int argc, char **argv) {
+           "hiV" /* help, licence info, version */
+           "r"   /* maximize core file limit */
+           "v"   /* verbose */
++          "y"   /* busy loop */
+           "d"   /* daemon mode */
+           "l:"  /* interface to listen on */
+           "u:"  /* user identity to run as */
+@@ -4959,6 +5098,7 @@ int main (int argc, char **argv) {
+         {"disable-evictions", no_argument, 0, 'M'},
+         {"conn-limit", required_argument, 0, 'c'},
+         {"lock-memory", no_argument, 0, 'k'},
++        {"busy", no_argument, 0, 'y'},
+         {"help", no_argument, 0, 'h'},
+         {"license", no_argument, 0, 'i'},
+         {"version", no_argument, 0, 'V'},
+@@ -4999,6 +5139,13 @@ int main (int argc, char **argv) {
+             }
+         }
+         switch (c) {
++        case 'y':
++#if defined(USE_UCL) && UCL_MODE == UCL_MODE_URING
++            settings.eventloop_timeout_usec = 1000;
++#else
++            settings.eventloop_timeout_usec = 0;
++#endif
++            break;
+         case 'A':
+             /* enables "shutdown" command */
+             settings.shutdown_command = true;
+diff --git a/memcached.h b/memcached.h
+index 1dc817b..abc43ef 100644
+--- a/memcached.h
++++ b/memcached.h
+@@ -55,6 +55,9 @@
+ #include "logger.h"
+ #include "queue.h"
+ #include "util.h"
++#ifdef USE_UCL
++#include "ucl.h"
++#endif
+ 
+ #ifdef EXTSTORE
+ #include "crc32c.h"
+@@ -231,6 +234,9 @@ enum conn_states {
+     conn_io_queue,   /**< wait on async. process to get response object */
+     conn_io_resume,  /**< ready to resume mwrite after async work */
+     conn_io_pending, /**< got woken up while waiting for async work */
++#ifdef USE_UCL
++    conn_wait_writable,
++#endif
+     conn_max_state   /**< Max state value (used for assertion) */
+ };
+ 
+@@ -488,6 +494,11 @@ struct settings {
+     int reqs_per_event;     /* Maximum number of io to process on each
+                                io-event. */
+     bool use_cas;
++    bool napi_configured;
++    unsigned int busy_poll_usecs;
++    unsigned int busy_poll_budget;
++    unsigned int prefer_busy_poll;
++    int eventloop_timeout_usec;
+     enum protocol binding_protocol;
+     int backlog;
+     int item_size_max;        /* Maximum item size */
+@@ -737,6 +748,13 @@ typedef struct _mc_resp_bundle mc_resp_bundle;
+ typedef struct {
+     pthread_t thread_id;        /* unique ID of this thread */
+     struct event_base *base;    /* libevent handle this thread uses */
++#ifdef USE_UCL
++    struct ucl_context uctx;    /* io_uring receive context (ucl.h) */
++#if UCL_MODE == UCL_MODE_URING
++    struct ucl_socket notify_usk;
++    bool uring_stop;
++#endif
++#endif
+     struct thread_notify n;     /* for thread notification */
+     struct thread_notify ion;   /* for thread IO object notification */
+     pthread_mutex_t ion_lock;   /* mutex for ion_head */
+@@ -927,6 +945,9 @@ struct conn {
+     ssize_t (*read)(conn  *c, void *buf, size_t count);
+     ssize_t (*sendmsg)(conn *c, struct msghdr *msg, int flags);
+     ssize_t (*write)(conn *c, void *buf, size_t count);
++#ifdef USE_UCL
++    struct ucl_socket usk;      /* io_uring receive socket (ucl.h) */
++#endif
+ #ifdef MEMCACHED_DEBUG
+     void *debug_item_reffed; // used for refcount leak testing
+ #endif
+@@ -980,6 +1001,9 @@ conn *conn_new(const int sfd, const enum conn_states init_state, const int event
+     enum network_transport transport, struct event_base *base, void *ssl, uint64_t conntag, enum protocol bproto);
+ 
+ void conn_worker_readd(conn *c);
++#ifdef USE_UCL
++void conn_init_uring(conn *c);
++#endif
+ extern int daemonize(int nochdir, int noclose);
+ 
+ #define mutex_lock(x) pthread_mutex_lock(x)
+diff --git a/thread.c b/thread.c
+index 9ddbefe..fca2bf7 100644
+--- a/thread.c
++++ b/thread.c
+@@ -25,6 +25,14 @@
+ #include <atomic.h>
+ #endif
+ 
++#ifdef USE_UCL
++#include <poll.h>
++/* Buffer-group id counter required as a single definition by ucl.h. */
++size_t ucl_bgidx = 0;
++#define UCL_RING_ENTRIES 4096
++#define UCL_RING_BUFFERS 512
++#endif
++
+ #define ITEMS_PER_ALLOC 64
+ 
+ /* An item in the connection queue. */
+@@ -501,9 +509,65 @@ static void setup_thread(LIBEVENT_THREAD *me) {
+     thread_io_queue_add(me, IO_QUEUE_NONE, NULL, NULL);
+ }
+ 
++#if defined(USE_UCL) && UCL_MODE == UCL_MODE_EPOLL_EVENTFD
++/* eventfd mode: the ring's eventfd fired inside libevent; drain completions. */
++static void uring_ring_handler(evutil_socket_t fd, short which, void *arg) {
++    LIBEVENT_THREAD *me = arg;
++    ucl_poll(&me->uctx);
++    ucl_submit(&me->uctx);   /* push any recv re-arms queued during poll */
++}
++#endif
++
++#if defined(USE_UCL) && UCL_MODE == UCL_MODE_URING
++static void thread_uring_notify(struct ucl_socket *usk, unsigned op, int result) {
++    LIBEVENT_THREAD *me = usk->flow;
++    assert(op == UCL_OP_POLL);
++    if (result < 0) {
++        fprintf(stderr, "io_uring worker notification: %s\n", strerror(-result));
++        exit(EXIT_FAILURE);
++    }
++    thread_libevent_process(me->n.notify_event_fd, 0, me);
++    if (!me->uring_stop)
++        ucl_poll_add(usk, me->n.notify_event_fd, POLLIN);
++}
++#endif
++
+ /*
+  * Worker thread: main event loop
+  */
++#if !defined(USE_UCL) || UCL_MODE == UCL_MODE_EPOLL_EVENTFD
++static void worker_timeout(evutil_socket_t descriptor, short events, void *argument) {
++    (void)descriptor;
++    (void)events;
++    (void)argument;
++}
++
++static int worker_eventloop(struct event_base *base) {
++    int usecs = settings.eventloop_timeout_usec;
++    if (usecs <= 0)
++        return event_base_loop(base, EVLOOP_ONCE | (usecs == 0 ? EVLOOP_NONBLOCK : 0));
++    struct event timer;
++    struct timeval timeout = { .tv_sec = usecs / 1000000, .tv_usec = usecs % 1000000 };
++    evtimer_set(&timer, worker_timeout, NULL);
++    if (event_base_set(base, &timer) || evtimer_add(&timer, &timeout))
++        return -1;
++    int result = event_base_loop(base, EVLOOP_ONCE);
++    evtimer_del(&timer);
++    return result;
++}
++#endif
++
++#ifdef USE_UCL
++struct io_uring_napi_helper {
++  __u32 busy_poll_to;
++  __u8  prefer_busy_poll;
++  __u8  opcode;
++  __u16 busy_poll_budget;
++  __u32 op_param;
++  __u32 resv;
++};
++#endif
++
+ static void *worker_libevent(void *arg) {
+     LIBEVENT_THREAD *me = arg;
+ 
+@@ -521,8 +585,52 @@ static void *worker_libevent(void *arg) {
+     }
+ 
+     register_thread_initialized();
++#ifdef USE_UCL
++    struct io_uring_napi_helper napi = {
++        .busy_poll_to = settings.busy_poll_usecs,
++        .prefer_busy_poll = settings.prefer_busy_poll,
++        .busy_poll_budget = settings.busy_poll_budget,
++    };
++    ucl_init_context(&me->uctx, UCL_RING_ENTRIES, UCL_RING_BUFFERS, READ_BUFFER_SIZE);
++    if (ucl_register_napi(&me->uctx, settings.napi_configured ? (struct io_uring_napi*)&napi : NULL) < 0) {
++        io_uring_queue_exit(&me->uctx.ring);
++        exit(EXIT_FAILURE);
++    }
++#if UCL_MODE == UCL_MODE_EPOLL_EVENTFD
++    /* eventfd mode: libevent owns the loop; the ring wakes it via its eventfd. */
++    struct event uctx_event;
++    event_set(&uctx_event, me->uctx.efd, EV_READ | EV_PERSIST,
++              uring_ring_handler, me);
++    event_base_set(me->base, &uctx_event);
++    if (event_add(&uctx_event, 0) == -1) {
++        fprintf(stderr, "Can't monitor io_uring eventfd\n");
++        exit(1);
++    }
+     while (!event_base_got_exit(me->base)) {
+-        event_base_loop(me->base, EVLOOP_ONCE);
++        worker_eventloop(me->base);
++        thread_io_queue_submit(me);
++    }
++    event_del(&uctx_event);
++#else
++    /* pure io_uring mode: the ring owns the loop; poll the notify eventfd. */
++    ucl_init_socket(&me->notify_usk, me, &me->uctx, thread_uring_notify);
++    ucl_poll_add(&me->notify_usk, me->n.notify_event_fd, POLLIN);
++    struct timespec timeout = {
++        .tv_sec = settings.eventloop_timeout_usec < 0 ? 0 : settings.eventloop_timeout_usec / 1000000,
++        .tv_nsec = settings.eventloop_timeout_usec < 0 ? 0 : (settings.eventloop_timeout_usec % 1000000) * 1000,
++    };
++    while (!me->uring_stop) {
++        if (ucl_wait(&me->uctx, settings.eventloop_timeout_usec < 0 ? NULL : &timeout) < 0) {
++            perror("ucl_wait");
++            exit(EXIT_FAILURE);
++        }
++        thread_io_queue_submit(me);
++    }
++#endif
++    ucl_cleanup_context(&me->uctx);
++#else
++    while (!event_base_got_exit(me->base)) {
++        worker_eventloop(me->base);
+         // Run IO queues after the event loop to catch things like
+         // re-submissions from proxy callbacks.
+         thread_io_queue_submit(me);
+@@ -532,6 +640,7 @@ static void *worker_libevent(void *arg) {
+         }
+ #endif
+     }
++#endif
+     // same mechanism used to watch for all threads exiting.
+     register_thread_initialized();
+ 
+@@ -638,6 +747,10 @@ static void thread_libevent_process(evutil_socket_t fd, short which, void *arg)
+                     }
+                 } else {
+                     c->thread = me;
++#ifdef USE_UCL
++                    if (item->transport == tcp_transport && !c->ssl_enabled)
++                        conn_init_uring(c);
++#endif
+ #ifdef TLS
+                     if (settings.ssl_enabled && c->ssl != NULL) {
+                         assert(c->thread && c->thread->ssl_wbuf);
+@@ -660,7 +773,11 @@ static void thread_libevent_process(evutil_socket_t fd, short which, void *arg)
+                 break;
+             case queue_stop:
+                 /* asked to stop */
++#if defined(USE_UCL) && UCL_MODE == UCL_MODE_URING
++                me->uring_stop = true;
++#else
+                 event_base_loopexit(me->base, NULL);
++#endif
+                 break;
+ #ifdef PROXY
+             case queue_proxy_reload:
+@@ -1155,4 +1272,3 @@ void memcached_thread_init(int nthreads, void *arg) {
+     wait_for_thread_registration(nthreads);
+     pthread_mutex_unlock(&init_lock);
+ }
+-
