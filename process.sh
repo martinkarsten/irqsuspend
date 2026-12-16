@@ -61,7 +61,7 @@ ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed 's/Joules//'|sed
 function getnumber() {
 	pos=$1
 	case $file in
-		sar)	filter="grep -Fv CPU | awk '{print \$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10, \$11, (100 - \$12)}'";;
+		sar)	filter="grep -Fv CPU | awk '{print \$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10, \$11, (100 - \$12 - \$6)}'";;
 		poll)	filter="tr [] ' '";;
 		mutilate) [ $pos -eq 5 ] && { filter="cut -f2 -d'(' | cut -f1 -d' '"; pos=1; } || filter=cat;;
 		*)		filter=cat;;
