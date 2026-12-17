@@ -1,50 +1,3 @@
-diff --git a/README.md b/README.md
-index 580db49..be55757 100644
---- a/README.md
-+++ b/README.md
-@@ -96,6 +96,42 @@ make
- make test
- ```
- 
-+## UCL io_uring experiments
-+
-+This branch supports a pure io_uring worker (`./configure --enable-uring`)
-+and a libevent worker woken by io_uring eventfd completions
-+(`./configure --enable-uring-eventfd`). Both use the sibling `ucl` checkout
-+and require liburing headers declaring `io_uring_napi.busy_poll_budget`
-+when building the NAPI budget support.
-+
-+The application reads and validates these environment variables before passing
-+an `io_uring_napi` struct to UCL. UCL itself does not read the environment.
-+The names are shared with stock memcached and memuring:
-+
-+* `_MP_Usecs`: required when any NAPI variable is set; 0 through
-+  10000 microseconds. Zero permits preferred IRQ suspension without a timed
-+  busy-poll window, but does not guarantee zero driver polls.
-+* `_MP_Prefer`: 0 or 1; defaults to 0.
-+* `_MP_Budget`: 0 through 65535; omitted or 0 selects the
-+  kernel default. Nonzero values require a kernel supporting this extension.
-+  Kernel permission limits still apply to large budgets.
-+
-+With no NAPI variables, the original unregistered baseline is unchanged.
-+Invalid settings and registration failures produce diagnostics and stop
-+startup. Eventfd mode can register settings but does not use the io_uring
-+completion-wait path for NAPI polling or our IRQ-suspension hooks.
-+
-+`MEMCACHED_EVENTLOOP_TIMEOUT_USEC` controls the worker wait independently of
-+NAPI polling. It defaults to `infinite`; numeric values are microseconds.
-+An infinite io_uring wait passes a `NULL` timeout, and an infinite libevent
-+wait has no application deadline. Existing libevent timers can still wake it.
-+The native worker does not need a separate busy-mode command-line option.
-+
-+```sh
-+_MP_Usecs=1000 _MP_Prefer=1 _MP_Budget=64 \
-+MEMCACHED_EVENTLOOP_TIMEOUT_USEC=1000 ./memcached
-+```
-+
- ## Environment
- 
- Be warned that the -k (mlockall) option to memcached might be
 diff --git a/configure.ac b/configure.ac
 index 6f2ef97..8e455cb 100644
 --- a/configure.ac
@@ -92,7 +45,7 @@ index 6f2ef97..8e455cb 100644
      CFLAGS="$CFLAGS -fsanitize=address"
    fi
 diff --git a/memcached.c b/memcached.c
-index 8611661..8934928 100644
+index 8611661..fbace00 100644
 --- a/memcached.c
 +++ b/memcached.c
 @@ -46,6 +46,9 @@
@@ -188,7 +141,15 @@ index 8611661..8934928 100644
      settings.use_cas = true;
      settings.access = 0700;
      settings.port = 11211;
-@@ -555,6 +612,9 @@ void conn_worker_readd(conn *c) {
+@@ -274,6 +331,7 @@ static void settings_init(void) {
+     settings.relaxed_privileges = false;
+ #endif
+     settings.num_napi_ids = 0;
++    settings.pin_napi = false;
+     settings.memory_file = NULL;
+ #ifdef SOCK_COOKIE_ID
+     settings.sock_cookie_id = 0;
+@@ -555,6 +613,9 @@ void conn_worker_readd(conn *c) {
              // ran IO queue while waiting for set payload.
          case conn_write:
          case conn_mwrite:
@@ -198,7 +159,7 @@ index 8611661..8934928 100644
          case conn_read:
          case conn_parse_cmd:
              // No-ops if we weren't in a suspended state to begin with
-@@ -735,6 +795,10 @@ conn *conn_new(const int sfd, enum conn_states init_state,
+@@ -735,6 +796,10 @@ conn *conn_new(const int sfd, enum conn_states init_state,
          c->sendmsg = tcp_sendmsg;
          c->write = tcp_write;
          c->ssl_enabled = false;
@@ -209,7 +170,7 @@ index 8611661..8934928 100644
      }
  
      if (IS_UDP(transport)) {
-@@ -770,6 +834,12 @@ conn *conn_new(const int sfd, enum conn_states init_state,
+@@ -770,6 +835,12 @@ conn *conn_new(const int sfd, enum conn_states init_state,
      event_base_set(base, &c->event);
      c->ev_flags = event_flags;
  
@@ -222,7 +183,7 @@ index 8611661..8934928 100644
      if (event_add(&c->event, 0) == -1) {
          perror("event_add");
          return NULL;
-@@ -889,8 +959,11 @@ static void conn_close(conn *c) {
+@@ -889,8 +960,11 @@ static void conn_close(conn *c) {
      if (c->ssl_enabled) {
          ssl_conn_close(c->ssl);
      }
@@ -235,7 +196,7 @@ index 8611661..8934928 100644
      pthread_mutex_lock(&conn_lock);
      allow_new_conns = true;
      pthread_mutex_unlock(&conn_lock);
-@@ -902,6 +975,16 @@ static void conn_close(conn *c) {
+@@ -902,6 +976,16 @@ static void conn_close(conn *c) {
      return;
  }
  
@@ -252,7 +213,7 @@ index 8611661..8934928 100644
  // Since some connections might be off on side threads and some are managed as
  // listeners we need to walk through them all from a central point.
  // Must be called with all worker threads hung or in the process of closing.
-@@ -932,7 +1015,11 @@ static const char *state_text(enum conn_states state) {
+@@ -932,7 +1016,11 @@ static const char *state_text(enum conn_states state) {
                                         "conn_watch",
                                         "conn_io_queue",
                                         "conn_io_resume",
@@ -265,7 +226,7 @@ index 8611661..8934928 100644
      return statenames[state];
  }
  
-@@ -1415,7 +1502,13 @@ static void reset_cmd_handler(conn *c) {
+@@ -1415,7 +1503,13 @@ static void reset_cmd_handler(conn *c) {
          // Round-trip back through the read code instead of stopping.
          conn_set_state(c, conn_read);
      } else {
@@ -279,7 +240,7 @@ index 8611661..8934928 100644
      }
  }
  
-@@ -2511,6 +2604,29 @@ static bool update_event(conn *c, const int new_flags) {
+@@ -2511,6 +2605,29 @@ static bool update_event(conn *c, const int new_flags) {
      return true;
  }
  
@@ -309,7 +270,7 @@ index 8611661..8934928 100644
  /*
   * Sets whether we are listening for new connections or not.
   */
-@@ -2722,7 +2838,7 @@ static enum transmit_result transmit(conn *c) {
+@@ -2722,7 +2839,7 @@ static enum transmit_result transmit(conn *c) {
      }
  
      if (res == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
@@ -318,7 +279,7 @@ index 8611661..8934928 100644
              if (settings.verbose > 0)
                  fprintf(stderr, "Couldn't update event\n");
              conn_set_state(c, conn_closing);
-@@ -3054,12 +3170,14 @@ static void drive_machine(conn *c) {
+@@ -3054,12 +3171,14 @@ static void drive_machine(conn *c) {
  
          case conn_waiting:
              rbuf_release(c);
@@ -333,7 +294,7 @@ index 8611661..8934928 100644
  
              conn_set_state(c, conn_read);
              stop = true;
-@@ -3081,7 +3199,14 @@ static void drive_machine(conn *c) {
+@@ -3081,7 +3200,14 @@ static void drive_machine(conn *c) {
  
              switch (res) {
              case READ_NO_DATA_RECEIVED:
@@ -348,7 +309,7 @@ index 8611661..8934928 100644
                  break;
              case READ_DATA_RECEIVED:
                  conn_set_state(c, conn_parse_cmd);
-@@ -3102,7 +3227,14 @@ static void drive_machine(conn *c) {
+@@ -3102,7 +3228,14 @@ static void drive_machine(conn *c) {
                      // Buffered responses waiting, flush in the meantime.
                      conn_set_state(c, conn_mwrite);
                  } else {
@@ -363,7 +324,7 @@ index 8611661..8934928 100644
                  }
              }
  
-@@ -3122,19 +3254,11 @@ static void drive_machine(conn *c) {
+@@ -3122,19 +3255,11 @@ static void drive_machine(conn *c) {
                  pthread_mutex_lock(&c->thread->stats.mutex);
                  c->thread->stats.conn_yields++;
                  pthread_mutex_unlock(&c->thread->stats.mutex);
@@ -388,7 +349,7 @@ index 8611661..8934928 100644
                  }
                  stop = true;
              }
-@@ -3195,12 +3319,14 @@ static void drive_machine(conn *c) {
+@@ -3195,12 +3320,14 @@ static void drive_machine(conn *c) {
              }
  
              if (res == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
@@ -403,7 +364,7 @@ index 8611661..8934928 100644
                  stop = true;
                  break;
              }
-@@ -3255,12 +3381,14 @@ static void drive_machine(conn *c) {
+@@ -3255,12 +3382,14 @@ static void drive_machine(conn *c) {
                  break;
              }
              if (res == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
@@ -418,7 +379,7 @@ index 8611661..8934928 100644
                  stop = true;
                  break;
              }
-@@ -3316,12 +3444,17 @@ static void drive_machine(conn *c) {
+@@ -3316,12 +3445,17 @@ static void drive_machine(conn *c) {
              }
              break;
  
@@ -437,7 +398,7 @@ index 8611661..8934928 100644
              }
              stop = true;
              break;
-@@ -3370,7 +3503,7 @@ void event_handler(const evutil_socket_t fd, const short which, void *arg) {
+@@ -3370,7 +3504,7 @@ void event_handler(const evutil_socket_t fd, const short which, void *arg) {
      if (fd != c->sfd) {
          if (settings.verbose > 0)
              fprintf(stderr, "Catastrophic: event fd doesn't match conn fd!\n");
@@ -446,7 +407,7 @@ index 8611661..8934928 100644
          return;
      }
  
-@@ -4034,6 +4167,11 @@ static void usage(void) {
+@@ -4034,6 +4168,11 @@ static void usage(void) {
             "-v, --verbose             verbose (print errors/warnings while in event loop)\n"
             "-vv                       very verbose (also print client commands/responses)\n"
             "-vvv                      extremely verbose (internal state transitions)\n"
@@ -458,7 +419,15 @@ index 8611661..8934928 100644
             "-h, --help                print this help and exit\n"
             "-i, --license             print memcached and libevent license\n"
             "-V, --version             print version and exit\n"
-@@ -4922,6 +5060,7 @@ int main (int argc, char **argv) {
+@@ -4180,6 +4319,7 @@ static void usage(void) {
+ #endif
+     ssl_help();
+     printf("-N, --napi_ids            number of napi ids. see doc/napi_ids.txt for more details\n");
++    printf("-Q, --napi_pin            Pin pthreads to NAPI core\n");
+     return;
+ }
+ 
+@@ -4922,6 +5062,7 @@ int main (int argc, char **argv) {
            "hiV" /* help, licence info, version */
            "r"   /* maximize core file limit */
            "v"   /* verbose */
@@ -466,7 +435,15 @@ index 8611661..8934928 100644
            "d"   /* daemon mode */
            "l:"  /* interface to listen on */
            "u:"  /* user identity to run as */
-@@ -4959,6 +5098,7 @@ int main (int argc, char **argv) {
+@@ -4944,6 +5085,7 @@ int main (int argc, char **argv) {
+           "e:"  /* mmap path for external item memory */
+           "o:"  /* Extended generic options */
+           "N:"  /* NAPI ID based thread selection */
++          "Q"   /* Pin pthreads to NAPI core */
+           ;
+ 
+     /* process arguments */
+@@ -4959,6 +5101,7 @@ int main (int argc, char **argv) {
          {"disable-evictions", no_argument, 0, 'M'},
          {"conn-limit", required_argument, 0, 'c'},
          {"lock-memory", no_argument, 0, 'k'},
@@ -474,7 +451,15 @@ index 8611661..8934928 100644
          {"help", no_argument, 0, 'h'},
          {"license", no_argument, 0, 'i'},
          {"version", no_argument, 0, 'V'},
-@@ -4999,6 +5139,13 @@ int main (int argc, char **argv) {
+@@ -4985,6 +5128,7 @@ int main (int argc, char **argv) {
+         {"memory-file", required_argument, 0, 'e'},
+         {"extended", required_argument, 0, 'o'},
+         {"napi-ids", required_argument, 0, 'N'},
++        {"napi-pin", no_argument, 0, 'Q'},
+         {0, 0, 0, 0}
+     };
+     int optindex;
+@@ -4999,6 +5143,13 @@ int main (int argc, char **argv) {
              }
          }
          switch (c) {
@@ -488,8 +473,18 @@ index 8611661..8934928 100644
          case 'A':
              /* enables "shutdown" command */
              settings.shutdown_command = true;
+@@ -5218,6 +5369,9 @@ int main (int argc, char **argv) {
+                 return 1;
+             }
+             break;
++        case 'Q':
++            settings.pin_napi = true;
++            break;
+         case 'o': /* It's sub-opts time! */
+             subopts_orig = subopts = strdup(optarg); /* getsubopt() changes the original args */
+ 
 diff --git a/memcached.h b/memcached.h
-index 1dc817b..abc43ef 100644
+index 1dc817b..39bbc51 100644
 --- a/memcached.h
 +++ b/memcached.h
 @@ -55,6 +55,9 @@
@@ -524,7 +519,15 @@ index 1dc817b..abc43ef 100644
      enum protocol binding_protocol;
      int backlog;
      int item_size_max;        /* Maximum item size */
-@@ -737,6 +748,13 @@ typedef struct _mc_resp_bundle mc_resp_bundle;
+@@ -560,6 +571,7 @@ struct settings {
+     int ssl_min_version; /* minimum SSL protocol version to accept */
+ #endif
+     int num_napi_ids;   /* maximum number of NAPI IDs */
++    bool pin_napi;      /* Pin to NAPI core */
+     char *memory_file;  /* warm restart memory file path */
+ #ifdef PROXY
+     bool proxy_enabled;
+@@ -737,6 +749,13 @@ typedef struct _mc_resp_bundle mc_resp_bundle;
  typedef struct {
      pthread_t thread_id;        /* unique ID of this thread */
      struct event_base *base;    /* libevent handle this thread uses */
@@ -538,7 +541,7 @@ index 1dc817b..abc43ef 100644
      struct thread_notify n;     /* for thread notification */
      struct thread_notify ion;   /* for thread IO object notification */
      pthread_mutex_t ion_lock;   /* mutex for ion_head */
-@@ -927,6 +945,9 @@ struct conn {
+@@ -927,6 +946,9 @@ struct conn {
      ssize_t (*read)(conn  *c, void *buf, size_t count);
      ssize_t (*sendmsg)(conn *c, struct msghdr *msg, int flags);
      ssize_t (*write)(conn *c, void *buf, size_t count);
@@ -548,7 +551,7 @@ index 1dc817b..abc43ef 100644
  #ifdef MEMCACHED_DEBUG
      void *debug_item_reffed; // used for refcount leak testing
  #endif
-@@ -980,6 +1001,9 @@ conn *conn_new(const int sfd, const enum conn_states init_state, const int event
+@@ -980,6 +1002,9 @@ conn *conn_new(const int sfd, const enum conn_states init_state, const int event
      enum network_transport transport, struct event_base *base, void *ssl, uint64_t conntag, enum protocol bproto);
  
  void conn_worker_readd(conn *c);
@@ -559,7 +562,7 @@ index 1dc817b..abc43ef 100644
  
  #define mutex_lock(x) pthread_mutex_lock(x)
 diff --git a/thread.c b/thread.c
-index 9ddbefe..fca2bf7 100644
+index 9ddbefe..c83db47 100644
 --- a/thread.c
 +++ b/thread.c
 @@ -25,6 +25,14 @@
@@ -728,7 +731,29 @@ index 9ddbefe..fca2bf7 100644
                  break;
  #ifdef PROXY
              case queue_proxy_reload:
-@@ -1155,4 +1272,3 @@ void memcached_thread_init(int nthreads, void *arg) {
+@@ -742,6 +859,21 @@ select:
+     for (i = 0; i < settings.num_threads; i++) {
+          thread = threads + i;
+          if (last_thread_by_napi_id < i) {
++             if (settings.pin_napi) {
++                 int cpu;
++                 len = sizeof(cpu);
++                 if (getsockopt(sfd, SOL_SOCKET, SO_INCOMING_CPU, &cpu, &len) == 0) {
++                     assert(cpu >= 0);
++                     cpu_set_t onecpu;
++                     CPU_ZERO(&onecpu);
++                     CPU_SET(cpu, &onecpu);
++                     if (pthread_setaffinity_np(thread->thread_id, sizeof(onecpu), &onecpu) == 0)
++                         fprintf(stdout, "affinity for NAPI ID %d set to CPU %d\n", napi_id, cpu);
++                     else
++                         fprintf(stderr, "WARNING: cannot set affinity for NAPI ID %d to CPU %d\n", napi_id, cpu);
++                 } else
++                     fprintf(stderr, "WARNING: cannot find CPU for NAPI ID %d\n", napi_id);
++             }
+              thread->napi_id = napi_id;
+              last_thread_by_napi_id = i;
+              tid = i;
+@@ -1155,4 +1287,3 @@ void memcached_thread_init(int nthreads, void *arg) {
      wait_for_thread_registration(nthreads);
      pthread_mutex_unlock(&init_lock);
  }

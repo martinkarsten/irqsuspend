@@ -1,0 +1,12 @@
+_MP_Usecs=0    _MP_Budget=64 _MP_Prefer=1 taskset -c 0-7 /home/mkarsten/work/memcached/memcached -t 8 -N 8 -Q -b 32768 -c 32768 -m 10240 -o hashpower=24,no_lru_maintainer,no_lru_crawler
+
+./mutilate -T 16  -a tilly03 -a tilly04 -a tilly05 -a tilly06 -a tilly07 -a tilly08 -s 192.168.199.1 -K fb_key -V fb_value -i fb_ia -r 1000000 -c 24 -q 0 -d 1 -u 0.03  --noload -t 30
+
+affinity for NAPI ID 8204 set to CPU 3
+affinity for NAPI ID 8202 set to CPU 1
+affinity for NAPI ID 8203 set to CPU 2
+affinity for NAPI ID 8206 set to CPU 5
+affinity for NAPI ID 8201 set to CPU 0
+affinity for NAPI ID 8208 set to CPU 7
+affinity for NAPI ID 8205 set to CPU 4
+affinity for NAPI ID 8207 set to CPU 6

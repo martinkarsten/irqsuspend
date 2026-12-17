@@ -61,9 +61,9 @@ ls perf-*.out >/dev/null 2>&1 && pcounters=$(cat perf-*.out|sed 's/Joules//'|sed
 function getnumber() {
 	pos=$1
 	case $file in
-		sar)	filter="grep -Fv CPU | awk '{print \$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10, \$11, (100 - \$12 - \$6)}'";;
-		poll)	filter="tr [] ' '";;
-		mutilate) [ $pos -eq 5 ] && { filter="cut -f2 -d'(' | cut -f1 -d' '"; pos=1; } || filter=cat;;
+		sar)       filter="grep -Fv CPU | awk '{print \$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10, \$11, (100 - \$12 - \$6)}'";;
+		tracepoll) filter="tr [] ' '";;
+		mutilate)  [ $pos -eq 5 ] && { filter="cut -f2 -d'(' | cut -f1 -d' '"; pos=1; } || filter=cat;;
 		*)		filter=cat;;
 	esac
 	ls $file-$q-$t-*.out >/dev/null 2>&1 \
@@ -238,7 +238,7 @@ process.sh -s irq total 2           # total irqs
 process.sh -s irq total 3           # total pkts received
 process.sh -s perf instructions 5   # average IPC
 process.sh -c epoll mc-worker 7 10  # average epoll return count, takes long time
-process.sh -c poll @ 2 4            # average napi poll count, takes long time
+process.sh -c tracepoll @ 2 4       # average napi poll count, takes long time
 
 process.sh -c mutilate QPS 4        # throughput, by TC, then load
 
